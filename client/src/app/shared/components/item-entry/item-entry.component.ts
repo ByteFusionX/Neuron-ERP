@@ -2813,7 +2813,11 @@ export class ItemEntryComponent implements OnInit, OnChanges, DoCheck, OnDestroy
     // In a supplier tab this covers only that tab's lines and its discount.
     // totalCost() already moves by the PR's discount edit (discount less the deal's), so only the deal's own discount is taken off here;
     // taking off the full discount counted a typed discount twice.
-    if (this.isPurchase) return this.totalCost() - this.dealDiscountBaseline();
+    // The PR's additional costs (seeded from the deal's, then edited in the PR) count only for the whole PR, not a supplier tab.
+    if (this.isPurchase) {
+      const extras = this.supplierScope ? 0 : Number(this.prExtraCosts) || 0;
+      return this.totalCost() - this.dealDiscountBaseline() + extras;
+    }
     return this.totalCost() - this.discount();
   }
 

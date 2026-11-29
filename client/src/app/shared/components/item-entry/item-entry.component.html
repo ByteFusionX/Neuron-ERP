@@ -495,9 +495,9 @@
         class="sticky bottom-0 z-20 rounded-xl px-4 py-3 backdrop-blur max-sm:static max-sm:px-3"
         [ngClass]="['bg-gray-50/95 dark:bg-gray-900/85', isDeal ? '' : 'border border-gray-200 dark:border-erp-border-dark']">
         <div class="flex flex-wrap items-end justify-between gap-4">
-          <div *ngIf="isPurchase" class="flex flex-wrap items-end gap-5 text-left">
+          <div *ngIf="isPurchase" class="flex flex-wrap items-end gap-5 text-right">
             <div class="flex items-center gap-2">
-              <div [style.width]="discountFieldWidth()" style="min-width:5.5rem;max-width:100%">
+              <div class="text-left" [style.width]="discountFieldWidth()" style="min-width:5.5rem;max-width:100%">
                 <app-sf-number formControlName="totalDiscount" placeholder="Discount" [stepper]="false" [min]="discountMin()"
                   [hint]="discountDiff() !== 0 ? (discountDiff() > 0 ? '+' : '') + (discountDiff() | number: '1.2-2') : ''"
                   [hintClass]="discountDiff() > 0 ? 'text-green-600' : 'text-red-600'"></app-sf-number>
@@ -506,32 +506,32 @@
             </div>
             <div>
               <p class="text-[11px] uppercase tracking-wide text-gray-500 dark:text-gray-500">PR margin</p>
-              <p class="text-sm font-semibold tabular-nums" [ngClass]="prMarginTone()">{{ prMarginValue() | number: '1.2-2' }}</p>
+              <p class="text-sm font-semibold tabular-nums" [ngClass]="prMarginTone()">{{ (prMarginValue() | number: '1.2-2')?.replace('.00', '') }} <span class="font-normal">({{ (prMarginPercent() | number: '1.1-1')?.replace('.0', '') }}%)</span></p>
             </div>
-            <div>
-              <p class="text-[11px] uppercase tracking-wide text-gray-500 dark:text-gray-500">PR margin %</p>
-              <p class="text-sm font-semibold tabular-nums" [ngClass]="prMarginTone()">{{ prMarginPercent() | number: '1.1-1' }}%</p>
+            <div *ngIf="!supplierScope">
+              <p class="text-[11px] uppercase tracking-wide text-gray-500 dark:text-gray-500">Add. cost</p>
+              <p class="text-sm font-semibold tabular-nums text-gray-900 dark:text-gray-100">{{ (prExtraCosts | number: '1.2-2')?.replace('.00', '') }}</p>
             </div>
             <div>
               <p class="text-[11px] uppercase tracking-wide text-gray-500 dark:text-gray-500">
                 Total PR cost
               </p>
-              <p class="text-sm font-semibold tabular-nums text-gray-900 dark:text-gray-100">{{ prTotalCost() | number: '1.2-2' }}</p>
+              <p class="text-sm font-semibold tabular-nums text-gray-900 dark:text-gray-100">{{ (prTotalCost() | number: '1.2-2')?.replace('.00', '') }}</p>
             </div>
           </div>
-          <div *ngIf="isPurchase" class="flex flex-wrap items-end gap-5">
+          <div *ngIf="isPurchase" class="ml-auto flex flex-wrap items-end gap-5 text-right">
             <ng-container>
               <div>
                 <p class="text-[11px] uppercase tracking-wide text-gray-500 dark:text-gray-500">Margin</p>
-                <p class="text-sm font-semibold tabular-nums text-gray-900 dark:text-gray-100">{{ absNum(dealNetMargin().value) | number: '1.2-2' }}</p>
+                <p class="text-sm font-semibold tabular-nums text-gray-900 dark:text-gray-100">{{ (absNum(dealNetMargin().value) | number: '1.2-2')?.replace('.00', '') }} <span class="font-normal">({{ (absNum(dealNetMargin().percent) | number: '1.1-1')?.replace('.0', '') }}%)</span></p>
               </div>
-              <div>
-                <p class="text-[11px] uppercase tracking-wide text-gray-500 dark:text-gray-500">Margin %</p>
-                <p class="text-sm font-semibold tabular-nums text-gray-900 dark:text-gray-100">{{ absNum(dealNetMargin().percent) | number: '1.1-1' }}%</p>
+              <div *ngIf="!supplierScope">
+                <p class="text-[11px] uppercase tracking-wide text-gray-500 dark:text-gray-500">Add. cost</p>
+                <p class="text-sm font-semibold tabular-nums text-gray-900 dark:text-gray-100">{{ (dealExtraCosts | number: '1.2-2')?.replace('.00', '') }}</p>
               </div>
               <div>
                 <p class="text-[11px] uppercase tracking-wide text-gray-500 dark:text-gray-500">Total cost</p>
-                <p class="text-sm font-semibold tabular-nums text-gray-900 dark:text-gray-100">{{ dealTotalCost() | number: '1.2-2' }}</p>
+                <p class="text-sm font-semibold tabular-nums text-gray-900 dark:text-gray-100">{{ (dealTotalCost() | number: '1.2-2')?.replace('.00', '') }}</p>
               </div>
             </ng-container>
           </div>
