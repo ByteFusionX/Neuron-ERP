@@ -522,14 +522,16 @@ export class ViewPurchaseComponent {
     const dealProfit = dealSelling - dealTotalCost;
     // LPO value is what the customer pays after their discounts, so show the discounts that bridge to it
     const custDiscLines = dealCosts.filter((c: any) => c.type === 'Customer Discount' && Number(c.value));
-    const custDiscTotal = custDiscLines.reduce((s: number, c: any) => s + Number(c.value), 0);
+    const quoteDiscount = Number(p.jobId?.quoteId?.dealData?.totalDiscount) || 0;
+    const custDiscTotal = quoteDiscount + custDiscLines.reduce((s: number, c: any) => s + Number(c.value), 0);
     const sellingLines = (net: number): PricingLine[] => custDiscTotal
       ? [
-          { label: 'Selling price', value: net + custDiscTotal },
+          { label: 'Total price', value: net + custDiscTotal },
+          ...(quoteDiscount ? [{ label: 'Quotation discount', note: 'Customer discount', value: -quoteDiscount, sign: true }] : []),
           ...custDiscLines.map((c: any) => ({ label: c.name || 'Customer discount', note: 'Customer discount', value: -Number(c.value), sign: true })),
           { label: 'LPO value', value: net, total: true },
         ]
-      : [{ label: 'Selling price (LPO value)', value: net }];
+      : [{ label: 'Total price (LPO value)', value: net }];
     this.pricingDeal = manual ? [] : [
       ...sellingLines(dealSelling),
       { label: 'Items cost', value: dealItemsCost },

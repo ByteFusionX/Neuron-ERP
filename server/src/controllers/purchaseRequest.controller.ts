@@ -23,6 +23,14 @@ import PurchaseOrder from "../models/purchaseOrder.model";
 const mongoose = require('mongoose');
 const { ObjectId } = mongoose.Types;
 
+/** The pipe only sums the selected deal lines; the quote's discount comes off here. */
+const netDealPrice = {
+  $subtract: [
+    calculateDiscountPricePipe('$jobId.quoteId.dealData.updatedItems', '$jobId.quoteId.dealData.totalDiscount'),
+    { $ifNull: ['$jobId.quoteId.dealData.totalDiscount', 0] },
+  ],
+};
+
 /** Records a PR event; a general (manual) PR is kept under its own entity type so the audit page can tell them apart. */
 /** What an edit changed on a PR's lines (quantity, cost, supplier prices and awards), as label / from / to rows. */
 const diffPrEdits = (before: any, after: any): { label: string; from?: string; to?: string }[] => {
@@ -2341,11 +2349,11 @@ export const getPurchaseRequestById = async (req: Request, res: Response, next: 
                                                     { $eq: [{ $ifNull: ['$jobId.quoteId.dealData.currency', '$jobId.quoteId.currency'] }, 'USD'] },
                                                     {
                                                         $multiply: [
-                                                            calculateDiscountPricePipe('$jobId.quoteId.dealData.updatedItems', '$jobId.quoteId.dealData.totalDiscount'),
+                                                            netDealPrice,
                                                             { $ifNull: [{ $ifNull: ['$jobId.quoteId.dealData.exchangeRate', '$jobId.quoteId.exchangeRate'] }, qatarUsdRate] }
                                                         ]
                                                     },
-                                                    calculateDiscountPricePipe('$jobId.quoteId.dealData.updatedItems', '$jobId.quoteId.dealData.totalDiscount')
+                                                    netDealPrice
                                                 ]
                                             }
                                         }
@@ -2393,7 +2401,7 @@ export const getPurchaseRequestById = async (req: Request, res: Response, next: 
                             {
                                 $let: {
                                     vars: {
-                                        baseSellingPrice: calculateDiscountPricePipe('$jobId.quoteId.dealData.updatedItems', '$jobId.quoteId.dealData.totalDiscount')
+                                        baseSellingPrice: netDealPrice
                                     },
                                     in: {
                                         $reduce: {
