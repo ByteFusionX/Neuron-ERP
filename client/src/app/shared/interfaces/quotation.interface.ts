@@ -600,8 +600,10 @@ export const isPresaleLocked = (q: { status?: string } | null | undefined): bool
  * Whether the Request Presale Update button is offered. Hidden (not disabled) when the quote is Won/Lost, already with
  * presales, or its Deal Sheet is pending or approved; the server applies the same rules.
  */
-export const canRequestPresaleUpdate = (q: { status?: string; dealData?: { status?: string } | null; approval?: { status?: string } | null } | null | undefined): boolean => {
+export const canRequestPresaleUpdate = (q: { status?: string; enqId?: unknown; dealData?: { status?: string } | null; approval?: { status?: string } | null } | null | undefined): boolean => {
     if (!q?.status) return false;
+    // A quote made directly (no enquiry) has no presale job to reopen; the server refuses it too.
+    if (!q.enqId) return false;
     if ([QuoteStatus.Won, QuoteStatus.Lost, QuoteStatus.InPresales, QuoteStatus.Estimated].includes(q.status as QuoteStatus)) return false;
     const deal = q.dealData?.status;
     if (deal === 'pending' || deal === 'approved') return false;
