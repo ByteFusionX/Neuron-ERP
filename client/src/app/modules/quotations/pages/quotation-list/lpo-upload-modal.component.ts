@@ -1,15 +1,17 @@
-import { Component, inject } from '@angular/core';
+import { Component, DestroyRef, inject } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { catchError, of } from 'rxjs';
+import { EmployeeService } from 'src/app/core/services/employee/employee.service';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { MODAL_DATA, ModalRef } from 'src/app/shared/components/modal';
 import { SfOption, SmartFormModule } from 'src/app/shared/components/smart-form';
-import { DetailPanelIconComponent } from 'src/app/shared/components/detail-panel/detail-panel-icon.component';
+import { FormModalShellComponent } from 'src/app/shared/components/modal/form-modal-shell/form-modal-shell.component';
 
 export interface LpoUploadModalData {
   /** Quote number shown as a chip in the header. */
   context?: string;
   acceptedFiles: string;
-  contactOptions?: SfOption[];
 }
 
 export interface LpoUploadModalResult {
@@ -27,55 +29,28 @@ export interface LpoUploadModalResult {
 @Component({
   selector: 'app-lpo-upload-modal',
   standalone: true,
-  imports: [CommonModule, FormsModule, SmartFormModule, DetailPanelIconComponent],
+  imports: [CommonModule, FormsModule, SmartFormModule, FormModalShellComponent],
   template: `
-    <div class="flex max-h-[90vh] flex-col bg-white text-gray-900 dark:bg-erp-surface-dark dark:text-gray-100">
-      <header class="flex items-start gap-3 border-b border-gray-100 px-4 py-4 sm:px-6 dark:border-erp-border-dark">
-        <span class="grid h-9 w-9 shrink-0 place-content-center rounded-lg bg-sky-50 text-sky-600 ring-1 ring-inset ring-sky-100 dark:bg-sky-950/40 dark:text-sky-400 dark:ring-sky-900">
-          <app-dp-icon name="upload" size="w-5 h-5"></app-dp-icon>
-        </span>
-        <div class="min-w-0 flex-1">
-          <h2 class="text-base font-semibold leading-6">Upload customer LPO</h2>
-          <p class="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400">
-            <ng-container *ngIf="data?.context; else noCtx">
-              Adding to
-              <span class="inline-flex max-w-[16rem] items-center truncate rounded-md bg-gray-100 px-1.5 py-0.5 font-medium text-gray-700 dark:bg-gray-800 dark:text-gray-300">{{ data?.context }}</span>
-            </ng-container>
-            <ng-template #noCtx>Attach the customer's LPO document.</ng-template>
-          </p>
-        </div>
-        <button type="button" (click)="close()" aria-label="Close"
-          class="grid h-8 w-8 place-content-center rounded-md text-gray-400 transition hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200">
-          <app-dp-icon name="close" size="w-4 h-4"></app-dp-icon>
-        </button>
-      </header>
-
-      <div class="flex-1 overflow-y-auto px-4 py-5 sm:px-6 sm:py-6 min-h-[280px]">
+    <app-form-modal-shell icon="upload" tone="sky" title="Upload customer LPO" [context]="data?.context"
+      contextEmptyText="Attach the customer's LPO document." formId="lpo-upload-form"
+      [invalid]="submitted && !files.length" invalidText="Add at least one file"
+      [submitLabel]="'Upload' + (files.length ? ' (' + files.length + ')' : '')" submitIcon="upload"
+      [saving]="uploading" savingLabel="Uploading…" submitShortcutVerb="upload" (closed)="close()">
+      <form id="lpo-upload-form" class="min-h-[280px]" (ngSubmit)="submit()">
+        <p class="mb-4 text-xs text-gray-500">After the upload, the Convert to Deal Sheet form opens so you can continue.</p>
         <div class="mb-5 grid gap-4 sm:grid-cols-2">
           <app-sf-field label="Customer PO / LPO No." hint="Optional">
             <app-sf-input [(ngModel)]="customerPoNumber" [ngModelOptions]="{ standalone: true }" placeholder="e.g. PO-1245"></app-sf-input>
           </app-sf-field>
           <app-sf-field label="Accepted By">
-            <app-sf-select [(ngModel)]="acceptedByContactId" [ngModelOptions]="{ standalone: true }"
-              [options]="contactOptions" placeholder="Select contact"></app-sf-select>
+            <app-sf-combobox [(ngModel)]="acceptedById" [ngModelOptions]="{ standalone: true }"
+              [options]="employeeOptions" placeholder="Search employee"></app-sf-combobox>
           </app-sf-field>
         </div>
-        <p class="mb-3 text-[11px] font-semibold uppercase tracking-wide text-gray-500">Files</p>
-        <p class="mb-3 text-xs text-gray-500">After the upload, the Convert to Deal Sheet form opens so you can continue.</p>
-        <app-sf-file [(ngModel)]="files" [maxSizeMb]="5" [disabled]="uploading"></app-sf-file>
-      </div>
-
-      <footer class="flex flex-wrap items-center gap-3 border-t border-gray-100 bg-gray-50/70 px-6 py-3 dark:border-erp-border-dark dark:bg-black/20 max-sm:px-4">
-        <div class="flex gap-2 ml-auto">
-          <button type="button" (click)="close()" [disabled]="uploading"
-            class="rounded-lg border border-gray-200 bg-white px-3.5 py-2 text-[13px] font-medium text-gray-700 transition hover:bg-gray-50 disabled:opacity-50 dark:border-erp-border-dark dark:bg-erp-surface-dark dark:text-gray-200 dark:hover:bg-gray-800">Cancel</button>
-          <button type="button" (click)="submit()" [disabled]="uploading || !files.length"
-            class="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3.5 py-2 text-[13px] font-medium text-white shadow-sm transition hover:bg-violet-700 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-600">
-            {{ uploading ? 'Uploading…' : 'Upload' + (files.length ? ' (' + files.length + ')' : '') }}
-          </button>
-        </div>
-      </footer>
-    </div>
+        <p class="mb-3 text-[11px] font-semibold uppercase tracking-wide text-gray-500">Files <span class="text-red-500" aria-hidden="true">*</span></p>
+        <app-sf-file [(ngModel)]="files" [ngModelOptions]="{ standalone: true }" [maxSizeMb]="5" [disabled]="uploading"></app-sf-file>
+      </form>
+    </app-form-modal-shell>
   `,
   styles: [':host{display:block}'],
 })
@@ -85,11 +60,20 @@ export class LpoUploadModalComponent {
 
   files: File[] = [];
   customerPoNumber = '';
-  acceptedByContactId: string | null = null;
+  acceptedById: string | null = null;
   uploading = false;
+  submitted = false;
+  employeeOptions: SfOption[] = [];
 
-  get contactOptions(): SfOption[] {
-    return this.data?.contactOptions || [];
+  constructor() {
+    // Users without employee access get a 403; the field is then just empty.
+    inject(EmployeeService).getAllEmployees()
+      .pipe(catchError(() => of([])), takeUntilDestroyed(inject(DestroyRef)))
+      .subscribe((list) => {
+        this.employeeOptions = list
+          .filter((e) => e._id)
+          .map((e) => ({ value: e._id as string, label: `${e.firstName ?? ''} ${e.lastName ?? ''}`.trim() || e.employeeId }));
+      });
   }
 
   close(): void {
@@ -97,11 +81,12 @@ export class LpoUploadModalComponent {
   }
 
   submit(): void {
+    this.submitted = true;
     if (!this.files.length || this.uploading) return;
     this.dialogRef.close({
       files: this.files,
       customerPoNumber: this.customerPoNumber.trim(),
-      acceptedByName: this.contactOptions.find((option) => option.value === this.acceptedByContactId)?.label || '',
+      acceptedByName: this.employeeOptions.find((option) => option.value === this.acceptedById)?.label || '',
     });
   }
 }

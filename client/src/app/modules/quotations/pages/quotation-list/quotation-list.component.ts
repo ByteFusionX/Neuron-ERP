@@ -7,7 +7,7 @@ import { MAT_DIALOG_DATA, MatDialog, MatDialogRef } from '@angular/material/dial
 import { Router, ActivatedRoute, } from '@angular/router';
 import { PdfPreviewComponent } from 'src/app/shared/components/pdf-preview/pdf-preview.component';
 import { QuotationService } from 'src/app/core/services/quotation/quotation.service';
-import { ContactDetail, getCustomer } from 'src/app/shared/interfaces/customer.interface';
+import { getCustomer } from 'src/app/shared/interfaces/customer.interface';
 import { getDepartment } from 'src/app/shared/interfaces/department.interface';
 import { getEmployee } from 'src/app/shared/interfaces/employee.interface';
 import { StatusChangeModalComponent, StatusChangeResult } from 'src/app/shared/components/status-change-modal/status-change-modal.component';
@@ -49,7 +49,7 @@ import { DetailTableComponent } from 'src/app/shared/components/detail-panel/det
 import { DealView, buildDealView, hasDeal } from '../deal-form/deal-view';
 import { DetailTaskListComponent } from 'src/app/shared/components/detail-panel/detail-task-list.component';
 import { DetailDocument, DetailOverviewSection, DetailTableColumn, DetailTaskItem } from 'src/app/shared/components/detail-panel/detail-panel.model';
-import { SfOption, SmartFormModule } from 'src/app/shared/components/smart-form';
+import { SmartFormModule } from 'src/app/shared/components/smart-form';
 import { EnquiryService } from 'src/app/core/services/enquiry/enquiry.service';
 import { HttpEventType } from '@angular/common/http';
 import { environment } from 'src/environments/environment';
@@ -1157,21 +1157,12 @@ export class QuotationListComponent implements AfterViewInit {
       data: {
         context: row.quoteId || (row._id as string),
         acceptedFiles: this.acceptedFiles,
-        contactOptions: this.customerContactOptions(row),
       },
     }).afterClosed().subscribe((result) => {
       if (result?.files?.length) { this.uploadLpoFiles(row, result); }
     });
   }
 
-  private customerContactOptions(row: Quotatation): SfOption[] {
-    return (row.client?.contactDetails || [])
-      .map((contact: ContactDetail) => ({
-        label: `${contact.firstName || ''} ${contact.lastName || ''}`.trim(),
-        value: contact._id,
-      }))
-      .filter((option): option is SfOption => !!option.label && !!option.value);
-  }
 
   uploadLpoFiles(row: Quotatation, result: LpoUploadModalResult): void {
     const files = result.files || [];

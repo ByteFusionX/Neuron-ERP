@@ -12,8 +12,6 @@ import { EventActionsService } from 'src/app/core/services/events/event-actions.
 import { EnquiryService } from 'src/app/core/services/enquiry/enquiry.service';
 import { ModalService } from 'src/app/shared/components/modal';
 import { EventCreateModalComponent, EventModalResult } from 'src/app/shared/components/detail-panel/task-create-modal/event-create-modal.component';
-import { SfOption } from 'src/app/shared/components/smart-form';
-import { ContactDetail } from 'src/app/shared/interfaces/customer.interface';
 import { Events } from 'src/app/shared/interfaces/evets.interface';
 import { EmployeeService } from 'src/app/core/services/employee/employee.service';
 import { ProfileService } from 'src/app/core/services/profile/profile.service';
@@ -531,13 +529,10 @@ export class QuotationViewComponent implements OnInit, OnDestroy {
   onUploadLpo(): void {
     const q = this.quoteData;
     if (!q?._id || !this.canUploadLpo || this.isUploadingLpo) return;
-    const contactOptions: SfOption[] = ((q.client as any)?.contactDetails || [])
-      .map((contact: ContactDetail) => ({ label: `${contact.firstName || ''} ${contact.lastName || ''}`.trim(), value: contact._id }))
-      .filter((option: SfOption) => !!option.label && !!option.value);
     this.modal
       .open<LpoUploadModalResult>(LpoUploadModalComponent, {
         width: '680px',
-        data: { context: q.quoteId || (q._id as string), acceptedFiles: this.acceptedLpoFiles, contactOptions },
+        data: { context: q.quoteId || (q._id as string), acceptedFiles: this.acceptedLpoFiles },
       })
       .afterClosed()
       .subscribe((result) => {
