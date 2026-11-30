@@ -1707,7 +1707,9 @@ export const getJobHistory = async (req: Request, res: Response, next: NextFunct
         const technicalPromise = technicalModel.findOne({
             jobId: new ObjectId(jobId)
         })
+        .sort({ updatedAt: -1 })
         .populate('assignedBy', 'firstName lastName')
+        .populate('respondedBy', 'firstName lastName')
         .populate('assignedTo', 'firstName lastName')
         .populate('materialRequest.statusHistory.changedBy', 'firstName lastName')
         .populate('materialRequestAttachements.statusHistory.changedBy', 'firstName lastName')
@@ -2100,6 +2102,44 @@ export const getJobHistory = async (req: Request, res: Response, next: NextFunct
                 },
                 status: 'info'
             });
+
+            // Project / AMC process: start, complete, reject, lost (from the project's status history).
+            const kind = technical.projectType === 'amc' ? 'AMC' : 'Project';
+            const person = (p: any) => p && p.firstName !== undefined ? { _id: p._id, firstName: p.firstName, lastName: p.lastName } : null;
+            const project: any = await projectModel.findOne({ technical: technical._id })
+                .populate('statusHistory.changedBy', 'firstName lastName').lean();
+            if (project) {
+                currentStatus.technical = project.status;
+                const verbs: Record<string, string> = { 'In Progress': 'Started', Completed: 'Completed', Rejected: 'Rejected', Lost: 'Lost', Pending: 'Moved back to Pending' };
+                const tone: Record<string, string> = { 'In Progress': 'warning', Completed: 'success', Rejected: 'error', Lost: 'error', Pending: 'info' };
+                (project.statusHistory ?? []).forEach((h: any, i: number) => {
+                    timeline.push({
+                        id: `project-${h.status}-${project._id}-${i}`,
+                        timestamp: h.changedAt,
+                        pipeline: 'technical',
+                        eventType: `project_${String(h.status).toLowerCase().replace(' ', '_')}`,
+                        title: `${kind} ${project.projectNumber} ${verbs[h.status] ?? h.status}`,
+                        description: `${kind} ${project.projectNumber} moved to ${h.status}${h.remarks ? `: ${h.remarks}` : ''}`,
+                        performedBy: person(h.changedBy),
+                        metadata: { projectNumber: project.projectNumber, status: h.status, remarks: h.remarks || undefined },
+                        status: tone[h.status] ?? 'info'
+                    });
+                });
+            } else if (technical.status === 'Rejected') {
+                // Rejected before it was started: no project record, only the assignment.
+                const t: any = technical;
+                timeline.push({
+                    id: `technical-rejected-${technical._id}`,
+                    timestamp: t.respondedAt || t.updatedAt,
+                    pipeline: 'technical',
+                    eventType: 'project_rejected',
+                    title: `${kind} Rejected`,
+                    description: `${kind} was rejected${t.rejectReason ? `: ${t.rejectReason}` : ''}`,
+                    performedBy: person(t.respondedBy),
+                    metadata: { remarks: t.rejectReason || undefined },
+                    status: 'error'
+                });
+            }
 
             if (technical.materialRequest && technical.materialRequest.length > 0) {
                 for (const mr of technical.materialRequest) {
