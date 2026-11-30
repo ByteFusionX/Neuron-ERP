@@ -34,7 +34,6 @@ import { CreateProjectComponent } from '../../create-project/create-project.comp
 import { MaterialRequestDrawerComponent } from '../../material-request-drawer/material-request-drawer.component';
 import { ModalService } from 'src/app/shared/components/modal';
 import { AssignEngineerDialogComponent, AssignEngineerDialogResult } from '../../dialogs/assign-engineer-dialog/assign-engineer-dialog.component';
-import { UpdateStatusComponent, UpdateStatusDialogResult } from '../../dialogs/update-status/update-status.component';
 import { TransferEngineerComponent, TransferEngineerDialogResult } from '../../dialogs/transfer-engineer/transfer-engineer.component';
 
 type ViewId = 'newProject' | 'all' | 'pending' | 'openToWork' | 'inProgress' | 'completed' | 'rejected' | 'amc' | 'materials';
@@ -381,7 +380,7 @@ export class TechnicalProjectComponent implements OnInit, OnDestroy {
           { key: 'assignedTo', label: 'Assigned Engineer', sortable: true, valueGetter: (r) => this.personName(r.assignedTo) },
           { key: 'assignedBy', label: 'Assigned By', sortable: true, valueGetter: (r) => this.personName(r.assignedBy) },
           { key: 'priority', label: 'Priority', type: 'badge', sortable: true, badgeClasses: PRIORITY_BADGE_CLASSES, filterOptions: this.priorityOptions, valueGetter: (r) => r.priority || '-' },
-          { key: 'status', label: 'Status', type: 'badge' as const, badgeClasses: STATUS_BADGE_CLASSES, valueGetter: (r: any) => statusLabel(r.status) },
+          { key: 'status', label: 'Status', type: 'badge' as const, badgeClasses: STATUS_BADGE_CLASSES, valueGetter: (r: any) => statusLabel(r.projectStatus || r.status) },
           { key: 'assignedAt', label: 'Assigned On', type: 'date', sortable: true, width: '130px' },
           { key: 'startedAt', label: 'Started On', type: 'date', sortable: true, width: '130px' },
           { key: 'updatedAt', label: 'Updated', type: 'date', sortable: true, width: '130px' },
@@ -400,13 +399,16 @@ export class TechnicalProjectComponent implements OnInit, OnDestroy {
   private buildRowActions(): void {
     const only = (id: ViewId) => () => this.activeViewId !== id;
     const assignmentView = () => !['all', 'pending', 'openToWork', 'rejected', 'amc'].includes(this.activeViewId);
-    const awaitingMe = (r: any) => r.status === ProjectStatus.Pending && !!this.userId && r.assignedTo?._id === this.userId;
+    // Pending -> Start Project -> In Progress -> Complete Project -> Completed; Reject from Pending or In Progress.
+    const workRow = () => this.activeViewId !== 'newProject' && this.activeViewId !== 'materials';
+    const mayUpdate = (r: any) => workRow() && (r.assignedTo?._id === this.userId || this.canAssign);
+    const current = (r: any) => r.projectStatus || r.status;
     this.rowActions = [
       { id: 'assignEngineer', label: 'Assign to Engineer', icon: 'user', quick: true, panel: true, hidden: only('newProject') },
       { id: 'viewJob', label: 'View Job', icon: 'eye', hidden: (r) => !this.jobDbId(r) },
-      { id: 'startProject', label: 'Start Project', icon: 'check', quick: true, hidden: (r) => assignmentView() || !awaitingMe(r) },
-      { id: 'rejectProject', label: 'Reject', icon: 'close', variant: 'danger', hidden: (r) => assignmentView() || !awaitingMe(r) },
-      { id: 'updateStatus', label: 'Update Status', icon: 'flag', quick: true, hidden: (r) => this.activeViewId === 'newProject' || this.activeViewId === 'materials' || !(r.assignedTo?._id === this.userId || this.canAssign) },
+      { id: 'startProject', label: 'Start Project', icon: 'check', quick: true, hidden: (r) => !mayUpdate(r) || current(r) !== ProjectStatus.Pending },
+      { id: 'completeProject', label: 'Complete Project', icon: 'check', quick: true, hidden: (r) => !mayUpdate(r) || current(r) !== 'In Progress' },
+      { id: 'rejectProject', label: 'Reject', icon: 'close', variant: 'danger', hidden: (r) => !mayUpdate(r) || ![ProjectStatus.Pending as string, 'In Progress'].includes(current(r)) },
       { id: 'materialRequest', label: 'Material Request', icon: 'upload', quick: true, hidden: (r) => this.activeViewId === 'newProject' || r.status === ProjectStatus.Completed },
       { id: 'editProject', label: 'Edit Project', icon: 'pencil', quick: true, panel: true, hidden: (r) => assignmentView() || r.status !== ProjectStatus.Pending || !this.canAssign },
       { id: 'transferEngineer', label: 'Reassign to Engineer', icon: 'users', quick: true, hidden: (r) => this.activeViewId === 'newProject' || this.activeViewId === 'materials' || !this.canTransfer || !r.assignedTo },
@@ -434,7 +436,7 @@ export class TechnicalProjectComponent implements OnInit, OnDestroy {
       case 'transferEngineer': this.transferEngineer(row); break;
       case 'startProject': void this.startProject(row); break;
       case 'rejectProject': void this.rejectProject(row); break;
-      case 'updateStatus': this.updateStatus(row); break;
+      case 'completeProject': void this.completeProject(row); break;
       case 'deleteProject': void this.deleteProject(row); break;
       case 'viewMr': this.router.navigate(['/technical/materials/view', row._id]); break;
     }
@@ -524,9 +526,29 @@ export class TechnicalProjectComponent implements OnInit, OnDestroy {
       confirmLabel: 'Start project',
     });
     if (!confirmed) return;
-    this.technicalService.startProject(row._id).subscribe({
-      next: () => { this.toaster.success('Project started'); this.reload(); },
-      error: (e) => this.toaster.error(e?.error?.message || 'Failed to start project'),
+    this.setStatus(row, 'In Progress', '', 'Project started');
+  }
+
+  private async completeProject(row: any): Promise<void> {
+    const { confirmed } = await this.confirmDialog.open({
+      tone: 'approve',
+      title: 'Complete project',
+      message: 'Confirm the work is finished. The project moves to Completed.',
+      details: [
+        { label: 'Job ID', value: row.jobId?.jobId || '-' },
+        { label: 'Project', value: row.customer?.companyName || '-' },
+      ],
+      confirmLabel: 'Complete project',
+    });
+    if (!confirmed) return;
+    this.setStatus(row, 'Completed', '', 'Project completed');
+  }
+
+  /** All three buttons go through the one status endpoint, keyed by the assignment id. */
+  private setStatus(row: any, status: string, note: string, done: string): void {
+    this.technicalService.updateAssignmentStatus(this.assignmentIdOf(row), status, note).subscribe({
+      next: () => { this.toaster.success(done); this.reload(); },
+      error: (e) => this.toaster.error(e?.error?.message || 'Failed to update project'),
     });
   }
 
@@ -543,28 +565,12 @@ export class TechnicalProjectComponent implements OnInit, OnDestroy {
       confirmLabel: 'Reject',
     });
     if (!confirmed || !reason) return;
-    this.technicalService.rejectAssignment(row._id, reason).subscribe({
-      next: () => { this.toaster.success('Project rejected'); this.reload(); },
-      error: (e) => this.toaster.error(e?.error?.message || 'Failed to reject project'),
-    });
+    this.setStatus(row, 'Rejected', reason, 'Project rejected');
   }
 
   /** Started projects (In Progress / Completed tabs) carry the assignment id in `technical`. */
   private assignmentIdOf(row: any): string {
     return row.technical ?? row._id;
-  }
-
-  private updateStatus(row: any): void {
-    this.modal.open<UpdateStatusDialogResult>(UpdateStatusComponent, {
-      width: '480px',
-      data: { jobId: row.jobId?.jobId, currentStatus: row.status },
-    }).afterClosed().subscribe((result) => {
-      if (!result) return;
-      this.technicalService.updateAssignmentStatus(this.assignmentIdOf(row), result.status, result.note).subscribe({
-        next: () => { this.toaster.success(`Status updated to ${result.status}`); this.reload(); },
-        error: (e) => this.toaster.error(e?.error?.message || 'Failed to update status'),
-      });
-    });
   }
 
   private async deleteProject(project: any): Promise<void> {
@@ -662,7 +668,7 @@ export class TechnicalProjectComponent implements OnInit, OnDestroy {
           f('Type', (row.projectType || '').toString().toUpperCase()),
           f('Scope', row.allocateType),
           f('Priority', row.priority),
-          f('Status', statusLabel(row.status)),
+          f('Status', statusLabel(row.projectStatus || row.status)),
           { type: 'field', label: 'Estimated Cost', value: row.estimatedCostForProject ?? 0, numeric: true },
         ],
       },

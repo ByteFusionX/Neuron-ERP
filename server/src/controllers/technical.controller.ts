@@ -432,7 +432,12 @@ export const getProjects = async (req: Request, res: Response, next: NextFunctio
                   $concat: ["$assignedBy.firstName", " ", "$assignedBy.lastName"]
                }
             }
-         }
+         },
+         // Once started, the Project record holds the real status (In Progress / Completed / Lost);
+         // the assignment itself only stays Approved.
+         { $lookup: { from: "projects", localField: "_id", foreignField: "technical", pipeline: [{ $project: { status: 1 } }], as: "_project" } },
+         { $addFields: { projectStatus: { $arrayElemAt: ["$_project.status", 0] } } },
+         { $project: { _project: 0 } }
       ];
 
       const matchConditions: any = {};
