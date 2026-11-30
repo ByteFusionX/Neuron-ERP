@@ -1,4 +1,4 @@
-import { Component, OnDestroy, OnInit, ViewChild } from '@angular/core';
+import { AfterViewInit, Component, OnDestroy, OnInit, ViewChild } from '@angular/core';
 import {
   DatePipe,
   AsyncPipe,
@@ -118,7 +118,7 @@ import { FileService } from 'src/app/core/services/file.service';
     ActionButtonComponent,
   ],
 })
-export class DealSheetListComponent implements OnInit, OnDestroy {
+export class DealSheetListComponent implements OnInit, AfterViewInit, OnDestroy {
   private fileOpener = inject(FileService);
   @ViewChild('grid') grid!: DataGridComponent<Quotatation>;
 
@@ -293,6 +293,18 @@ export class DealSheetListComponent implements OnInit, OnDestroy {
       this.canReject = canDoDealSheet(employee, 'reject');
       this.canRevoke = canDoDealSheet(employee, 'revoke');
       this.canUpdate = canDoDealSheet(employee, 'update');
+    });
+  }
+
+  ngAfterViewInit(): void {
+    // The first query params land in ngOnInit, before the grid exists, so the URL's filters never
+    // reached it and its first query wiped them. Hand the grid the URL state once it is built.
+    Promise.resolve().then(() => {
+      if (!this.grid) return;
+      this.grid.activeViewId = this.activeViewId;
+      this.grid.page = this.page;
+      this.grid.pageSize = this.row;
+      this.grid.setQueryState(this.searchQuery, this.uiFilters, { key: this.sortKey, direction: this.sortDir });
     });
   }
 

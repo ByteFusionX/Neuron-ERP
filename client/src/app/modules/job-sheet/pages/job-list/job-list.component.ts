@@ -389,7 +389,16 @@ export class JobListComponent {
 
   onViewChange(view: DataGridView<getJob>): void {
     // The grid also announces the tab it restored from `initialViewId` on first load; that is not a user switch, so keep the URL's page.
-    if (view.id === this.activeViewId) return;
+    // It then emits a query from its own state, which doesn't hold the URL's filters yet (they reach it after this
+    // microtask), and that query would wipe them from the URL. Hand the URL state over first so the query carries it.
+    if (view.id === this.activeViewId) {
+      if (this.grid) {
+        this.grid.pageSize = this.row;
+        this.grid.page = this.page;
+        this.grid.setQueryState(this.searchQuery, [...this.viewFilters(), ...this.uiFilters]);
+      }
+      return;
+    }
     this.activeViewId = view.id;
     this.page = 1;
     if (this.grid) this.grid.page = 1;

@@ -32,6 +32,13 @@ export function readReportValues(params: Params, fields: ReportFilterField[]): R
     out[f.key] = v.length ? v.join(',') : null;
     if (f.type !== 'date') out[f.key + 'Not'] = v.length && params[f.key + 'Not'] ? '1' : null;
   }
+  // A List tab date "is" filter arrives as `onDates` (one day, or two days = a range): fold it into From / To.
+  const on = ids(params['onDates']).sort();
+  const keys = fields.map((f) => f.key);
+  if (on.length && keys.includes('fromDate') && keys.includes('toDate') && !out['fromDate'] && !out['toDate']) {
+    out['fromDate'] = on[0];
+    out['toDate'] = on[on.length - 1];
+  }
   return out;
 }
 
