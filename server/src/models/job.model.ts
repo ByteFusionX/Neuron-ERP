@@ -23,6 +23,11 @@ interface Job extends Document {
     lostReason?: string;
     lostAt?: Date;
     lostBy?: Types.ObjectId;
+    // Marked duplicate by hand: shown as Duplicate whatever other modules do, until a manual status update clears it.
+    isDuplicate?: boolean;
+    duplicateReason?: string;
+    duplicateAt?: Date;
+    duplicateBy?: Types.ObjectId;
     // Set when a deal revoke puts the job on hold: where the job was, so a rejected re-submission can put it back.
     preRevokeStatus?: string;
     preRevokeAllocateStatus?: string;
@@ -112,6 +117,10 @@ const jobSchema = new Schema<Job>({
     lostReason: { type: String },
     lostAt: { type: Date },
     lostBy: { type: Schema.Types.ObjectId, ref: 'Employee' },
+    isDuplicate: { type: Boolean, default: false },
+    duplicateReason: { type: String },
+    duplicateAt: { type: Date },
+    duplicateBy: { type: Schema.Types.ObjectId, ref: 'Employee' },
     preRevokeStatus: { type: String },
     preRevokeAllocateStatus: { type: String },
 });

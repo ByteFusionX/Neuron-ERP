@@ -47,6 +47,10 @@ export interface getJob {
     mr?: any
     supplierDiscounts?:any;
     allocateStatus: allocateStatus
+    /** Display-only: one word for where the job is (allocate status, then PR → PO → GRN → DN → project → invoice). */
+    journeyStatus?: string;
+    /** Display-only: 'Project <status>' / 'AMC <status>' when the job has a project record. */
+    projectStatus?: string;
     allocateType: allocateType
     productDistribution?: boolean;
     deadline?: string;

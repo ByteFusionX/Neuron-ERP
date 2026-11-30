@@ -72,6 +72,10 @@ export class JobService {
     return this.http.post<any>(`${this.apiUrl}/job/updateAllocateType`, data)
   }
 
+  markJobDuplicate(jobId: string, reason: string): Observable<{ success: boolean; message: string }> {
+    return this.http.patch<{ success: boolean; message: string }>(`${this.apiUrl}/job/duplicate/${jobId}`, { reason })
+  }
+
   markJobLost(data: { id: string, reason: string }): Observable<any> {
     return this.http.post<any>(`${this.apiUrl}/job/markLost`, data)
   }

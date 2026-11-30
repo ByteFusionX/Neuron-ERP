@@ -24,6 +24,7 @@ import { createNotificationWithPrivileges } from "./notification.controller";
 import { logAudit } from "../services/audit.service";
 import { findPurchaseBuyer } from '../services/purchaseBuyer.service';
 import { release as releaseStock, reverseByReference } from '../services/stock.service';
+import { attachJourneyStatus } from '../services/jobJourney.service';
 
 const employeeLabel = async (id: unknown): Promise<string> => {
     if (!id) return '—';
@@ -82,6 +83,11 @@ const buildJobGridQuery = (search: unknown, filters: unknown, sortKey: unknown, 
         const key = String(f?.key ?? '');
         const op = String(f?.op ?? 'contains');
         const raw = f?.value;
+        // Duplicate is a flag beside the statuses, not a status value.
+        if (key === 'isDuplicate') {
+            add(raw === true || raw === 'true' ? { isDuplicate: true } : { isDuplicate: { $ne: true } });
+            continue;
+        }
         const field = JOB_GRID_FIELDS[key];
         if (!field) continue;
         if (op === 'empty') {
@@ -338,7 +344,7 @@ export const jobList = async (req: Request, res: Response, next: NextFunction) =
             ...jobBasePipeline(salesPerson, qatarUsdRate, ownMatch(false)),
             ...withoutPiStages,
             { $match: { ...accessFilter, ...matchWithoutStatus } },
-            { $group: { _id: '$allocateStatus', count: { $sum: 1 } } },
+            { $group: { _id: '$allocateStatus', count: { $sum: 1 }, duplicates: { $sum: { $cond: [{ $eq: ['$isDuplicate', true] }, 1, 0] } } } },
         ]);
 
         const [jobData, jobTotal, statusRows] = await Promise.all([
@@ -406,9 +412,11 @@ export const jobList = async (req: Request, res: Response, next: NextFunction) =
             statusCounts,
         ]);
 
+        if (!lean) await attachJourneyStatus(jobData as any[]);
         const statusTotals: Record<string, number> = {};
         (statusRows as { _id: string; count: number }[]).forEach((r) => { statusTotals[r._id] = r.count; });
-        const viewCounts = { all: Object.values(statusTotals).reduce((a, b) => a + b, 0), ...statusTotals };
+        const duplicate = (statusRows as { duplicates?: number }[]).reduce((t, r) => t + (r.duplicates ?? 0), 0);
+        const viewCounts = { all: Object.values(statusTotals).reduce((a, b) => a + b, 0), ...statusTotals, duplicate };
         return res.status(200).json({ total: jobTotal[0]?.total ?? 0, totalLpo: jobTotal[0]?.totalLpo ?? 0, job: jobData, statusTotals, viewCounts });
     } catch (error) {
         console.log(error)
@@ -530,8 +538,12 @@ export const updateJobStatus = async (req: Request, res: Response, next: NextFun
         if (backToPending && job.allocateStatus !== allocateStatus.OnHold) {
             return res.status(409).json({ success: false, message: 'Only a job that is on hold can be moved back to Pending' });
         }
-        if (job.status === status && job.allocateStatus === targetTab) {
+        if (job.status === status && job.allocateStatus === targetTab && !job.isDuplicate) {
             return res.status(200).json({ success: true, status, allocateStatus: targetTab });
+        }
+        // A manual status update is what lifts the Duplicate mark.
+        if (job.isDuplicate) {
+            await jobModel.updateOne({ _id: job._id }, { $set: { isDuplicate: false }, $unset: { duplicateReason: '', duplicateAt: '', duplicateBy: '' } });
         }
         // The job's own status stays Work In Progress when it returns from hold, as when an advance payment is confirmed.
         const newStatus = backToPending ? jobStatus.WorkInProgress : status;
@@ -1101,6 +1113,32 @@ export const updateAllocateType = async (req: Request, res: Response, next: Next
         next(error);
     }
 };
+
+/** Flags a job as a duplicate. Only the flag changes; a manual status update clears it. */
+export const markJobDuplicate = async (req: Request, res: Response, next: NextFunction) => {
+    try {
+        const { jobId } = req.params;
+        const reason = String(req.body.reason ?? '').trim();
+        if (!ObjectId.isValid(jobId)) return res.status(400).json({ success: false, message: 'Invalid job ID' });
+        if (!reason) return res.status(400).json({ success: false, message: 'A reason is required to mark a job duplicate' });
+        const job = await jobModel.findOne({ _id: jobId, isDeleted: { $ne: true } });
+        if (!job) return res.status(404).json({ success: false, message: 'Job not found' });
+        if (job.isDuplicate) return res.status(409).json({ success: false, message: 'Job is already marked duplicate' });
+
+        const actor = await getEmployeeData(req.user);
+        const now = new Date();
+        await jobModel.updateOne({ _id: job._id }, { $set: { isDuplicate: true, duplicateReason: reason, duplicateAt: now, duplicateBy: actor?._id, updatedDate: now } });
+        await logAudit(req, {
+            entityType: 'job', entityId: job._id, entityLabel: job.jobId, action: 'status-changed',
+            summary: `Marked as duplicate — ${reason}`,
+            changes: [{ label: 'Status', from: String(job.status), to: 'Duplicate' }, { label: 'Reason', to: reason }],
+        });
+        return res.status(200).json({ success: true, message: 'Job marked as duplicate' });
+    } catch (error) {
+        console.log(error)
+        next(error)
+    }
+}
 
 export const markJobLost = async (req: Request, res: Response, next: NextFunction) => {
     try {

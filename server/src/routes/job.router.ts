@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { getJobSalesPerson, jobList, totalJob, updateJobStatus, deleteJob, jobSheets, oneJobSheet, updateAllocateType, markJobLost, getDropdownListForTechnical, getUnassignedProjectAndAMCJobs, transferProcurementPerson, getJobHistory, jobSheetsWithCompletedPO, jobSheetsWithApprovedPR, jobSheetsWithApprovedPOAndNoGRN, getPreviousJobItemsByClient, getJobProcurement } from "../controllers/job.controller";
+import { getJobSalesPerson, jobList, totalJob, updateJobStatus, deleteJob, jobSheets, oneJobSheet, updateAllocateType, markJobLost, markJobDuplicate, getDropdownListForTechnical, getUnassignedProjectAndAMCJobs, transferProcurementPerson, getJobHistory, jobSheetsWithCompletedPO, jobSheetsWithApprovedPR, jobSheetsWithApprovedPOAndNoGRN, getPreviousJobItemsByClient, getJobProcurement } from "../controllers/job.controller";
 import { requirePrivilege, requireUnlessDenied } from "../common/middlewares/privilege.middleware";
 const jobRouter = Router()
 
@@ -16,6 +16,7 @@ jobRouter.use(requirePrivilege("jobSheet"));
 
 jobRouter.post('/getJobs', jobList)
 jobRouter.patch('/status/:jobId', requireUnlessDenied("jobSheet", "statusUpdate"), updateJobStatus)
+jobRouter.patch('/duplicate/:jobId', requireUnlessDenied("jobSheet", "statusUpdate"), markJobDuplicate)
 jobRouter.get('/total', totalJob)
 jobRouter.get('/sales', getJobSalesPerson)
 jobRouter.post('/delete', requireUnlessDenied("jobSheet", "delete"), deleteJob)

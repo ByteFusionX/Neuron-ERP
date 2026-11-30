@@ -43,8 +43,8 @@
         <app-view-toggle dgToolbarExtra label="Job Sheet" active="list" listLink="/job-sheet" reportLink="/job-sheet/report" [reportQueryParams]="reportQueryParams"></app-view-toggle>
 
         <ng-template #detailAsideTemplate let-row>
-            <span *ngIf="row.allocateStatus; else asideStatusEmpty" class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ring-1 ring-inset"
-                [ngClass]="allocateStatusBadgeClasses[row.allocateStatus] || 'bg-gray-100 text-gray-700 ring-gray-200 border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:ring-gray-700 dark:border-gray-700'">{{ statusLabel(row.allocateStatus) }}</span>
+            <span *ngIf="row.journeyStatus || row.allocateStatus; else asideStatusEmpty" class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ring-1 ring-inset"
+                [ngClass]="journeyBadgeClasses[displayStatus(row)] || 'bg-gray-100 text-gray-700 ring-gray-200 border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:ring-gray-700 dark:border-gray-700'">{{ displayStatus(row) }}</span>
             <ng-template #asideStatusEmpty><span class="text-gray-400 dark:text-gray-600">—</span></ng-template>
         </ng-template>
 
@@ -64,10 +64,6 @@
             <div class="js-meta">
                 <p class="js-meta-label">Created Date</p>
                 <p class="js-meta-value">{{ $any(row).createdDate | date: 'dd MMM yyyy' }}</p>
-            </div>
-            <div class="js-meta">
-                <p class="js-meta-label">Last Updated</p>
-                <p class="js-meta-value">{{ row.updatedDate | date: 'dd MMM yyyy' }}</p>
             </div>
         </ng-template>
 

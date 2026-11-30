@@ -74,6 +74,25 @@ const JOB_STATUS_TONES: Record<string, StatusTone> = {
   [JobStatus.onHold]: 'warning',
   [JobStatus.cancelled]: 'danger',
 };
+/** Colour of each step of the one-word Status (worked out by the server, display only). */
+const JOURNEY_TONES: Record<string, StatusTone> = {
+  'Pending': 'warning', 'Open To Work': 'info', 'In Progress': 'progress',
+  'PR Raised': 'progress', 'PR Approved': 'progress',
+  'Partially Ordered': 'info', 'Ordered': 'info',
+  'Partially Received': 'info', 'Received': 'info',
+  'Partially Delivered': 'info', 'Delivered': 'info',
+  'Project In Progress': 'progress', 'Project Completed': 'info',
+  'AMC In Progress': 'progress', 'AMC Completed': 'info',
+  'Partially Invoiced': 'info', 'Invoiced': 'info',
+  'Completed': 'success', 'On Hold': 'warning', 'Cancelled': 'danger', 'Lost': 'danger',
+  'Duplicate': 'danger',
+};
+/** Journey steps between In Progress and Completed, where the project status is shown alongside. */
+const IN_FLIGHT_STEPS = new Set([
+  'In Progress', 'PR Raised', 'PR Approved', 'Partially Ordered', 'Ordered', 'Partially Received', 'Received',
+  'Partially Delivered', 'Delivered', 'Partially Invoiced', 'Invoiced',
+]);
+const PROJECT_LABELS = ['Project', 'AMC'].flatMap((k) => ['Pending', 'In Progress', 'Completed', 'Lost', 'Rejected'].map((s) => `${k} ${s}`));
 /** Stored value stays 'Work In Progress'; only the wording on screen changes. */
 /** Not a stored job status: picking it in the status modal runs the mark-lost flow. */
 const LOST_STATUS = 'Lost';
@@ -101,6 +120,7 @@ const DEFAULT_PAGE_SIZE = 15;
 const PAGE_SIZES = [5, 15, 30, 50];
 
 import { FileService } from 'src/app/core/services/file.service';
+import { FormPromptService } from 'src/app/shared/components/form-prompt-modal/form-prompt.service';
 @Component({
   selector: 'app-job-list',
   templateUrl: './job-list.component.html',
@@ -175,6 +195,7 @@ export class JobListComponent {
     { id: 'completed', label: 'Completed', filters: [{ id: 1, key: 'allocateStatus', op: 'eq', value: allocateStatus.Completed }] },
     { id: 'on-hold', label: 'On Hold', filters: [{ id: 1, key: 'allocateStatus', op: 'eq', value: allocateStatus.OnHold }] },
     { id: 'lost', label: 'Lost', filters: [{ id: 1, key: 'allocateStatus', op: 'eq', value: allocateStatus.Lost }] },
+    { id: 'duplicate', label: 'Duplicate', filters: [{ id: 1, key: 'isDuplicate' as any, op: 'eq', value: true }] },
   ];
   bulkActions: DataGridBulkAction[] = [];
   breadcrumbs: DataGridBreadcrumb[] = [{ label: 'Home', link: '/' }, { label: 'Job Sheet' }];
@@ -191,6 +212,20 @@ export class JobListComponent {
   ];
 
   statusLabel = allocateStatusLabel;
+  readonly journeyBadgeClasses: Record<string, string> = Object.fromEntries(
+    Object.entries(JOURNEY_TONES).flatMap(([s, tone]) => {
+      const cls = STATUS_TONE_CLASSES[tone].pill + ' border';
+      const combos = IN_FLIGHT_STEPS.has(s) ? PROJECT_LABELS.map((p) => [`${s} · ${p}`, cls] as [string, string]) : [];
+      return [[s, cls] as [string, string], ...combos];
+    }),
+  );
+  /** One status for the user; falls back to the allocate status until the server sends the journey.
+   *  While the job is between In Progress and Completed, the project/AMC status is added: "Delivered · Project In Progress". */
+  displayStatus = (r: getJob): string => {
+    const base = r.journeyStatus || allocateStatusLabel(r.allocateStatus);
+    if (!r.projectStatus || !IN_FLIGHT_STEPS.has(base)) return base;
+    return `${base} · ${r.projectStatus}`;
+  };
 
   jobTitle = (r: getJob) => r.jobId ?? '';
   jobSubtitle = (r: getJob) => r.clientDetails?.companyName ?? '';
@@ -250,6 +285,7 @@ export class JobListComponent {
   private modal = inject(ModalService);
   private quoteService = inject(QuotationService);
   private matDialog = inject(MatDialog);
+  private formPrompt = inject(FormPromptService);
   private _customerService = inject(CustomerService);
   private _profileService = inject(ProfileService);
   private subscriptions = new Subscription();
@@ -328,11 +364,20 @@ export class JobListComponent {
       { key: 'createdDate', label: 'Created Date', type: 'date', sortable: true, filterOnly: true, valueGetter: (r) => (r as any).createdDate },
       { key: 'jobId', label: 'Job Id', sortable: true },
       // Status, owner and value come first so they stay in view without horizontal scrolling at ~1500 px.
+      // One Status column: allocate status until work starts, then PR → PO → GRN → DN → project → invoice.
+      { key: 'journeyStatus', label: 'Status', type: 'badge', valueGetter: (r) => this.displayStatus(r), badgeClasses: this.journeyBadgeClasses },
+      // The two stored statuses stay available as filters only.
       {
-        key: 'allocateStatus', label: 'Allocate Status', type: 'badge', sortable: true,
+        key: 'allocateStatus', label: 'Allocate Status', type: 'badge', sortable: true, filterOnly: true,
         badgeClasses: this.allocateStatusBadgeClasses,
         badgeLabel: allocateStatusLabel,
         filterOptions: Object.entries(ALLOCATE_STATUS_LABELS).map(([value, label]) => ({ value, label })),
+      },
+      {
+        key: 'status', label: 'Job Status', type: 'badge', sortable: true, filterOnly: true, valueGetter: (r) => r.status ?? '',
+        badgeClasses: Object.fromEntries(Object.entries(JOB_STATUS_TONES).map(([s, tone]) => [s, STATUS_TONE_CLASSES[tone].pill + ' border'])),
+        badgeLabel: jobStatusLabel,
+        filterOptions: Object.values(JobStatus).map((s) => ({ value: s, label: jobStatusLabel(s) })),
       },
       { key: 'customerName', label: 'Customer', sortable: true, valueGetter: (r) => r.clientDetails?.companyName },
       { key: 'description', label: 'Subject', sortable: true, valueGetter: (r) => r.quotation?.subject },
@@ -384,6 +429,10 @@ export class JobListComponent {
       {
         id: 'reallocate', label: 'Reallocate', icon: 'refresh', quick: true,
         hidden: (r) => !this.canTransfer(r),
+      },
+      {
+        id: 'duplicate', label: 'Mark as duplicate', icon: 'files',
+        hidden: (r) => !this.canUpdateJobStatus || !!(r as any).isDuplicate,
       },
     ];
   }
@@ -630,7 +679,31 @@ export class JobListComponent {
       case 'reallocate':
         this.onTransferProcurementPerson(row);
         break;
+      case 'duplicate':
+        this.onMarkDuplicate(row);
+        break;
     }
+  }
+
+  /** Shows the job as Duplicate whatever happens in other modules, until someone updates its status by hand. */
+  async onMarkDuplicate(row: getJob): Promise<void> {
+    const { confirmed, reason } = await this.confirm.open({
+      tone: 'warning',
+      title: 'Mark as duplicate?',
+      message: 'The job shows as Duplicate even if it moves forward in other modules.',
+      details: [{ label: 'Job', value: row.jobId }],
+      confirmLabel: 'Mark as duplicate',
+      reason: true,
+      reasonLabel: 'Note',
+    });
+    if (!confirmed || !reason) return;
+    this._jobService.markJobDuplicate(row._id, reason).subscribe({
+      next: (res) => {
+        this.toast.success(res?.message || 'Job marked as duplicate');
+        this.getJobs(true);
+      },
+      error: (err) => this.toast.error(err?.error?.message || 'Failed to mark job as duplicate'),
+    });
   }
 
   /** Pending jobs aren't allocated yet and Lost ones are closed, so only the stages in between take a manual status. Once a purchase request exists, operations take over. */
