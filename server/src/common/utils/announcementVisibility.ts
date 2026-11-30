@@ -1,4 +1,23 @@
 import { Types } from "mongoose";
+import employeeModel from "../../models/employee.model";
+
+/**
+ * Hides birthday/anniversary posts of blocked or deleted employees, and any birthday/anniversary post
+ * once its day has passed, read or not (the posts are kept, not deleted).
+ */
+export const hideInactiveCelebrations = async () => {
+    const ids = (await employeeModel.find({ $or: [{ isBlocked: true }, { isDeleted: true }] }).select('_id').lean()).map((e: any) => e._id);
+    // The cron stamps celebration posts with UTC midnight of their day
+    const today = new Date();
+    today.setUTCHours(0, 0, 0, 0);
+    return {
+        $and: [
+            // Only celebration posts *about* a blocked/deleted employee; their other posts and posts they wrote stay.
+            { $or: [{ celeb: { $ne: true } }, { employee: { $nin: ids } }] },
+            { $or: [{ celeb: { $ne: true } }, { date: { $gte: today } }] },
+        ],
+    };
+};
 
 /** Date an announcement goes live; older records only have `date`. */
 export const PUBLISH_AT = { $ifNull: ['$publishAt', '$date'] };

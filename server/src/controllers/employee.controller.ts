@@ -4,7 +4,7 @@ import * as bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import { startSession, refreshSession, endSession, revokeAllSessions, listSessions, revokeSession } from "../services/authSession.service";
 import announcementModel from "../models/announcement.model";
-import { activeForUser } from "../common/utils/announcementVisibility";
+import { activeForUser, hideInactiveCelebrations } from "../common/utils/announcementVisibility";
 import { logAudit } from "../services/audit.service";
 
 const employeeName = (e: any) => `${e?.firstName || ''} ${e?.lastName || ''}`.trim();
@@ -1146,6 +1146,7 @@ export const getNotificationCounts = async (
     const announcementCount = await announcementModel.countDocuments({
       $and: [
         activeForUser(String(userId), String(userCategoryId?._id || userCategoryId)),
+        await hideInactiveCelebrations(),
         { viewedBy: { $ne: String(userId) } },
       ],
     });

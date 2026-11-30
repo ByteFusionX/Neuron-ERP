@@ -5,7 +5,7 @@ import { dispatchAnnouncement } from "../services/announcementNotify.service";
 import { cancelScheduledJob } from "../services/outbox.service";
 import { getEmployeeData } from "../common/utils/util";
 import { logAudit } from "../services/audit.service";
-import { activeForUser, announcementState, AnnouncementState, PUBLISH_AT, stateMatch } from "../common/utils/announcementVisibility";
+import { activeForUser, announcementState, AnnouncementState, hideInactiveCelebrations, PUBLISH_AT, stateMatch } from "../common/utils/announcementVisibility";
 
 const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -122,7 +122,8 @@ export const getAnnouncement = async (req: any, res: Response, next: NextFunctio
     const now = new Date();
 
     // Readers only ever see live announcements for their category; authors/admins can also browse the other states
-    const conditions: any[] = [];
+    const hideInactive = await hideInactiveCelebrations();
+    const conditions: any[] = [hideInactive];
     if (state === 'active') {
       conditions.push(activeForUser(userId, categoryId, now));
     } else {
@@ -149,8 +150,8 @@ export const getAnnouncement = async (req: any, res: Response, next: NextFunctio
         { $sort: { pinned: -1, publishAt: -1, _id: -1 } },
         { $facet: { total: [{ $count: 'n' }], items: [{ $skip: (page - 1) * row }, { $limit: row }] } },
       ]),
-      announcementModel.countDocuments({ $and: [activeForUser(userId, categoryId, now), { viewedBy: { $ne: userId } }] }),
-      announcementModel.countDocuments({ $and: [activeForUser(userId, categoryId, now), { requireAck: true, 'acknowledgedBy.user': { $ne: new Types.ObjectId(userId) } }] }),
+      announcementModel.countDocuments({ $and: [activeForUser(userId, categoryId, now), hideInactive, { viewedBy: { $ne: userId } }] }),
+      announcementModel.countDocuments({ $and: [activeForUser(userId, categoryId, now), hideInactive, { requireAck: true, 'acknowledgedBy.user': { $ne: new Types.ObjectId(userId) } }] }),
     ]);
 
     const total = result[0]?.total[0]?.n || 0;
@@ -185,7 +186,7 @@ export const getAnnouncementById = async (req: any, res: Response, next: NextFun
         : activeForUser(userId, categoryId, now);
 
     const doc: any = await announcementModel
-      .findOne({ $and: [{ _id: id }, visibility] })
+      .findOne({ $and: [{ _id: id }, visibility, await hideInactiveCelebrations()] })
       .populate('createdBy', 'firstName lastName employeeId')
       .lean();
     if (!doc) return res.status(404).json({ message: 'Announcement not found' });

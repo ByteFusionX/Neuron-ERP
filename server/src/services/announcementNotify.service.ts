@@ -14,7 +14,7 @@ export const sendAnnouncementNotification = async (announcementId: string) => {
 
     const audience: string[] = announcement.category?.length ? announcement.category : ['all'];
     const authorId = announcement.createdBy?.toString();
-    const users = await employeeModel.find({ isDeleted: { $ne: true } });
+    const users = await employeeModel.find({ isDeleted: { $ne: true }, isBlocked: { $ne: true } });
     const eligibleUsers = users.filter(user => audience.includes('all') || audience.some(cat => user.category?.toString() === cat));
     if (!eligibleUsers.some(user => user._id.toString() !== authorId)) return;
 
