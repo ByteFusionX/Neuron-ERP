@@ -377,6 +377,7 @@ export class TechnicalProjectComponent implements OnInit, OnDestroy {
           { key: 'customer', label: 'Project Name', sortable: true, valueGetter: (r) => r.customer?.companyName || '-' },
           { key: 'projectType', label: 'Type', sortable: true, valueGetter: (r) => (r.projectType || '-').toString().toUpperCase() },
           { key: 'allocateType', label: 'Scope', sortable: true, valueGetter: (r) => r.allocateType || '-' },
+          { key: 'salesPerson', label: 'Sales Person', sortable: true, valueGetter: (r) => this.personName(r.salesPerson) },
           { key: 'assignedTo', label: 'Assigned Engineer', sortable: true, valueGetter: (r) => this.personName(r.assignedTo) },
           { key: 'assignedBy', label: 'Assigned By', sortable: true, valueGetter: (r) => this.personName(r.assignedBy) },
           { key: 'priority', label: 'Priority', type: 'badge', sortable: true, badgeClasses: PRIORITY_BADGE_CLASSES, filterOptions: this.priorityOptions, valueGetter: (r) => r.priority || '-' },
@@ -389,6 +390,7 @@ export class TechnicalProjectComponent implements OnInit, OnDestroy {
         return [
           { key: 'jobId', label: 'Job ID', sortable: true, locked: true, valueGetter: (r) => this.jobNumber(r) },
           { key: 'customer', label: 'Project Name', sortable: true, valueGetter: (r) => r.customer?.companyName || '-' },
+          { key: 'salesPerson', label: 'Sales Person', sortable: true, valueGetter: (r) => this.personName(r.salesPerson) },
           { key: 'materialRequest', label: 'Items', type: 'number', align: 'right', sortable: true, valueGetter: (r) => this.countOf(r.materialRequest) },
           { key: 'materialRequestAttachments', label: 'Files', type: 'number', align: 'right', sortable: true, valueGetter: (r) => this.countOf(r.materialRequestAttachements) },
           { key: 'updatedAt', label: 'Updated', type: 'date', sortable: true, width: '130px' },

@@ -351,7 +351,29 @@ const PROJECT_GRID_FIELDS: GridFieldMap = {
    assignedTo: { path: 'assignedTo.fullName' },
    assignedBy: { path: 'assignedBy.fullName' },
    priority: { path: 'priority' },
+   salesPerson: { path: 'salesPerson.fullName' },
 };
+
+/** Sales person of a project = whoever created the job's quotation (as on the job list). Needs `jobId` unwound first. */
+const SALES_PERSON_STAGES: any[] = [
+   {
+      $lookup: {
+         from: 'quotations', let: { qid: '$jobId.quoteId' }, as: '_quote',
+         pipeline: [{ $match: { $expr: { $eq: ['$_id', '$$qid'] } } }, { $project: { createdBy: 1 } }],
+      },
+   },
+   {
+      $lookup: {
+         from: 'employees', let: { sid: { $arrayElemAt: ['$_quote.createdBy', 0] } }, as: 'salesPerson',
+         pipeline: [
+            { $match: { $expr: { $eq: ['$_id', '$$sid'] } } },
+            { $project: { employeeId: 1, firstName: 1, lastName: 1, fullName: { $concat: [{ $ifNull: ['$firstName', ''] }, ' ', { $ifNull: ['$lastName', ''] }] } } },
+         ],
+      },
+   },
+   { $unwind: { path: '$salesPerson', preserveNullAndEmptyArrays: true } },
+   { $project: { _quote: 0 } },
+];
 
 export const getProjects = async (req: Request, res: Response, next: NextFunction) => {
    try {
@@ -386,6 +408,7 @@ export const getProjects = async (req: Request, res: Response, next: NextFunctio
                preserveNullAndEmptyArrays: true
             }
          },
+         ...SALES_PERSON_STAGES,
          {
             $lookup: {
                from: "customers",
@@ -497,7 +520,8 @@ export const getProjects = async (req: Request, res: Response, next: NextFunctio
                   { "customer.companyName": searchRegex },
                   { "jobId.jobId": searchRegex },
                   { "assignedTo.fullName": searchRegex },
-                  { "assignedBy.fullName": searchRegex }
+                  { "assignedBy.fullName": searchRegex },
+                  { "salesPerson.fullName": searchRegex }
                ]
             }
          ];
@@ -2828,6 +2852,7 @@ export const getMaterialRequestByJobId = async (req: Request, res: Response, nex
 const MATERIAL_GRID_FIELDS: GridFieldMap = {
    jobId: { path: 'jobId.jobId' },
    customer: { path: 'customer.companyName' },
+   salesPerson: { path: 'salesPerson.fullName' },
    materialRequest: { path: 'itemCount', type: 'number' },
    materialRequestAttachments: { path: 'fileCount', type: 'number' },
    updatedAt: { path: 'updatedAt', type: 'date' },
@@ -2856,6 +2881,7 @@ export const getPendingMaterialRequestProjects = async (req: Request, res: Respo
                preserveNullAndEmptyArrays: true
             }
          },
+         ...SALES_PERSON_STAGES,
          {
             $lookup: {
                from: 'customers',
@@ -2975,7 +3001,7 @@ export const getPendingMaterialRequestProjects = async (req: Request, res: Respo
 
       if (typeof search === 'string' && search.trim()) {
          const searchRegex = { $regex: search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' };
-         pipeline.push({ $match: { $or: [{ 'jobId.jobId': searchRegex }, { 'customer.companyName': searchRegex }] } });
+         pipeline.push({ $match: { $or: [{ 'jobId.jobId': searchRegex }, { 'customer.companyName': searchRegex }, { 'salesPerson.fullName': searchRegex }] } });
       }
 
       pipeline.push({
@@ -3939,6 +3965,7 @@ export const getWorkProjects = async (req: Request, res: Response, next: NextFun
       const pipeline: any[] = [
          { $lookup: { from: "jobs", localField: "jobId", foreignField: "_id", as: "jobId" } },
          { $unwind: { path: "$jobId", preserveNullAndEmptyArrays: true } },
+         ...SALES_PERSON_STAGES,
          { $lookup: { from: "customers", localField: "customer", foreignField: "_id", as: "customer" } },
          { $unwind: "$customer" },
          { $lookup: { from: "employees", localField: "assignedTo", foreignField: "_id", as: "assignedTo" } },
@@ -3964,6 +3991,7 @@ export const getWorkProjects = async (req: Request, res: Response, next: NextFun
                   { "jobId.jobId": searchRegex },
                   { "assignedTo.fullName": searchRegex },
                   { "assignedBy.fullName": searchRegex },
+                  { "salesPerson.fullName": searchRegex },
                ]
             }
          });
