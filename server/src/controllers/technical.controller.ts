@@ -4,6 +4,7 @@ import employeeModel from "../models/employee.model";
 import { issueDocNo } from "../services/docNumber.service";
 import technicalModel from "../models/technical.model";
 import projectModel, { PROJECT_STATUSES } from "../models/project.model";
+import { checkAndUpdateJobCompletionStatus } from "./job.controller";
 import { ObjectId } from "mongodb";
 import mongoose from "mongoose";
 import { poLineUsage } from "./purchaseRequest.controller";
@@ -4120,6 +4121,10 @@ export const updateAssignmentStatus = async (req: Request, res: Response, next: 
          action: 'status-changed', summary: `Project ${project?.projectNumber || ''} marked as ${status}${note ? `: ${note}` : ''}`.replace('  ', ' '),
          changes: [{ label: 'Status', from: previousStatus, to: status }],
       });
+      // A finished project (or a rejected assignment) may be the last thing the job was waiting on.
+      if (assignment.jobId && (status === 'Completed' || status === 'Rejected')) {
+         await checkAndUpdateJobCompletionStatus(assignment.jobId.toString());
+      }
       return res.status(200).json({ success: true, message: `Project marked as ${status}`, data: project || assignment });
    } catch (error) {
       return res.status(500).json({
@@ -4181,6 +4186,9 @@ export const updateWorkProjectStatus = async (req: Request, res: Response, next:
          action: 'status-changed', summary: `Project ${project.projectNumber} marked as ${status}${note ? `: ${note}` : ''}`,
          changes: [{ label: 'Status', from: 'In Progress', to: status }],
       });
+      if (status === 'Completed' && project.jobId) {
+         await checkAndUpdateJobCompletionStatus(project.jobId.toString());
+      }
       return res.status(200).json({ success: true, message: `Project marked as ${status}`, data: project });
    } catch (error) {
       return res.status(500).json({

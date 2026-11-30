@@ -5,6 +5,7 @@ import { buildGridFilterMatch, buildGridSort, GridFieldMap } from "../common/uti
 import { newTrash } from '../controllers/trash.controller';
 import { calculateDiscountPrice, calculateDiscountPricePipe, getAllReportedEmployees, resolveViewAccess, getUSDRated, getEmployeeData, escapeRegex } from "../common/utils/util";
 import technicalModel from '../models/technical.model';
+import projectModel from '../models/project.model';
 import PurchaseRequest, { PurchaseRequestStatus } from '../models/purchaseRequest.model';
 import quotationModel, { quoteStatus } from '../models/quotation.model';
 import enquiryModel from '../models/enquiry.model';
@@ -1605,51 +1606,42 @@ export const checkAndUpdateJobCompletionStatus = async (jobId: string) => {
             return;
         }
 
-        const purchaseRequests = await PurchaseRequest.find({
-            jobId: new ObjectId(jobId),
-            isDeleted: { $ne: true }
-        });
-
-        if (purchaseRequests.length === 0) {
-            return;
-        }
-
-        const purchaseRequestIds = purchaseRequests.map(pr => pr._id);
-        const purchaseOrders = await PurchaseOrder.find({
-            purchaseId: { $in: purchaseRequestIds }
-        });
-
-        if (purchaseOrders.length === 0) {
-            return;
-        }
-
-        let allConditionsMet = true;
-
-        for (const po of purchaseOrders) {
-            if (po.poStatus !== 'Closed') {
-                allConditionsMet = false;
-                break;
-            }
-
-            if (!po.supplierInvoices || !Array.isArray(po.supplierInvoices) || po.supplierInvoices.length === 0) {
-                allConditionsMet = false;
-                break;
-            }
-        }
-
-        if (!allConditionsMet) {
-            return;
-        }
-
-        const deliveryNotes = await DeliveryNote.find({
-            jobId: new ObjectId(jobId)
-        });
-
-        if (deliveryNotes.length === 0) {
-            return;
-        }
-
         if (job.allocateStatus === allocateStatus.Completed || job.allocateStatus === allocateStatus.Lost || job.allocateStatus === allocateStatus.OnHold) {
+            return;
+        }
+
+        const jobObjectId = new ObjectId(jobId);
+        const [purchaseRequests, assignments, projects] = await Promise.all([
+            // Rejected, revoked and on-hold-cancelled requests are dead: they never get a PO, so they don't block completion.
+            PurchaseRequest.find({ jobId: jobObjectId, isDeleted: { $ne: true }, status: { $nin: ['Rejected', 'Revoked', 'OnHoldCancelled'] } }),
+            technicalModel.find({ jobId: jobObjectId }).select('_id status').lean(),
+            projectModel.find({ jobId: jobObjectId }).select('technical status').lean(),
+        ]);
+
+        // Supply side: every PO closed with a supplier invoice, and goods delivered to the customer.
+        const hasSupply = purchaseRequests.length > 0;
+        if (hasSupply) {
+            const purchaseOrders = await PurchaseOrder.find({ purchaseId: { $in: purchaseRequests.map(pr => pr._id) } });
+            if (purchaseOrders.length === 0) return;
+            const posDone = purchaseOrders.every((po) =>
+                po.poStatus === 'Closed' && Array.isArray(po.supplierInvoices) && po.supplierInvoices.length > 0);
+            if (!posDone) return;
+            if (!(await DeliveryNote.exists({ jobId: jobObjectId }))) return;
+        }
+
+        // Project / AMC side: every live assignment must have a project, and every project must be Completed.
+        // Rejected assignments and projects don't count; a Lost project blocks completion.
+        const liveProjects = (projects as any[]).filter((p) => p.status !== 'Rejected');
+        const projectByAssignment = new Set(liveProjects.map((p) => String(p.technical)));
+        const unstarted = (assignments as any[]).some((a) => a.status !== 'Rejected' && !projectByAssignment.has(String(a._id)));
+        const hasProject = liveProjects.length > 0 || unstarted;
+        if (hasProject) {
+            if (unstarted) return;
+            if (!liveProjects.every((p) => p.status === 'Completed')) return;
+        }
+
+        // Nothing to finish yet: neither supply nor a project has been raised.
+        if (!hasSupply && !hasProject) {
             return;
         }
 
@@ -1662,7 +1654,7 @@ export const checkAndUpdateJobCompletionStatus = async (jobId: string) => {
         });
         // Anything still reserved for a finished job is free again.
         await releaseStock({ job: job._id }, `Job ${job.jobId} completed`);
-        await logAudit(undefined, { entityType: 'job', entityId: job._id, entityLabel: job.jobId, action: 'completed', summary: 'Job completed automatically — all purchase orders closed, invoiced and delivered', changes: [{ label: 'Allocation status', from: String(job.allocateStatus), to: allocateStatus.Completed }] });
+        await logAudit(undefined, { entityType: 'job', entityId: job._id, entityLabel: job.jobId, action: 'completed', summary: `Job completed automatically — ${[hasSupply && 'all purchase orders closed, invoiced and delivered', hasProject && 'all projects completed'].filter(Boolean).join('; ')}`, changes: [{ label: 'Allocation status', from: String(job.allocateStatus), to: allocateStatus.Completed }] });
     } catch (error) {
         console.error('Error checking job completion status:', error);
     }
