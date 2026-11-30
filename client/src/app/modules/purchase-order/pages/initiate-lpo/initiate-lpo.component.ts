@@ -276,7 +276,8 @@ export class InitiateLpoComponent implements OnInit {
     });
   }
 
-  /** Editing a rejected PO: only its own lines start ticked, at the quantity and price it carried. */
+  /** Editing a rejected PO: only its own lines start ticked, at the PR's current quantity and price
+   *  (the PR may have been revoked and changed since the PO was rejected). */
   private applyEditPicks(key: string): void {
     const po = this.editPo;
     const lines = this.lines.get(key);
@@ -284,9 +285,10 @@ export class InitiateLpoComponent implements OnInit {
     const byLine = new Map<string, any>((po.items || []).map((it: any) => [String(it.prLineKey), it]));
     lines.forEach((l) => {
       const own = byLine.get(String(l.item._id));
-      l.picked = !!own;
-      l.qty = own ? Number(own.quantity) || 0 : 0;
-      if (own) { l.price = Number(own.unitCost) || 0; l.uom = own.uom || l.uom; }
+      l.picked = !!own && this.remainingOf(l) > 0;
+      l.qty = l.picked ? this.remainingOf(l) : 0;
+      l.price = undefined; // falls back to the PR's comparison price
+      if (own) l.uom = own.uom || l.uom;
     });
   }
 
@@ -531,7 +533,10 @@ export class InitiateLpoComponent implements OnInit {
           return;
         }
         this.saveDeliveryNotes(form.placeOfDelivery, form.shippingTerms);
-        this.notificationService.success(`LPO ${payload.poNo} sent to Purchase Orders for approval`);
+        const savedNo = res?.data?.poNo || payload.poNo;
+        this.notificationService.success(savedNo !== payload.poNo
+          ? `Rejected LPO ${savedNo} updated with the new values and sent for approval again`
+          : `LPO ${payload.poNo} sent to Purchase Orders for approval`);
         this.afterIssue(group);
       },
       error: (err) => {

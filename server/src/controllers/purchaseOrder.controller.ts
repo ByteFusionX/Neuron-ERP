@@ -308,6 +308,23 @@ export const createPurchaseOrder = async (req: Request, res: Response) => {
       }
     }
 
+    // Same PR + same supplier already has a rejected LPO (e.g. after a PR revoke and re-approval):
+    // update that LPO with the new lines/terms and resend it, keeping its number, instead of raising another.
+    if (!originalPoId && !stockHoldId) {
+      const rejected = await PurchaseOrder.findOne({
+        purchaseId: new mongoose.Types.ObjectId(purchaseId),
+        supplierId: new mongoose.Types.ObjectId(supplierId),
+        poStatus: 'Rejected',
+      }).sort({ updatedAt: -1 });
+      if (rejected) {
+        req.params.id = String(rejected._id);
+        req.body = {
+          items, placeOfDelivery, shippingTerms, subject, termsAndCondition, poDate, discount,
+        };
+        return resendPurchaseOrder(req, res);
+      }
+    }
+
     // Copy currency + saved rate from the PR, else the quote; never recompute.
     let currencyStamp: any = {};
     if (existingPurchaseRequest.currency) {
