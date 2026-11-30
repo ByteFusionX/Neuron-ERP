@@ -232,7 +232,7 @@ export class LpoApprovalComponent implements OnInit, OnDestroy {
       { id: 'resetWorkflow', label: 'Reset Workflow', icon: 'refresh', hidden: (r) => r.poStatus !== 'Pending for Approval' || !this.isSuperAdmin },
       { id: 'place', label: 'Place order', icon: 'check', quick: true, hidden: (r) => r.poStatus !== 'Approved' || !this.canInitiateLPO },
       { id: 'uploadDocuments', label: 'Upload documents', icon: 'upload', quick: true, hidden: (r) => !['Approved', 'Placed'].includes(r.poStatus) || !(this.isSuperAdmin || this.canInitiateLPO) },
-      { id: 'cancelOrder', label: 'Revoke PO', variant: 'danger', icon: 'close', quick: true, hidden: (r) => r.poStatus !== 'Placed' || !!r.grns?.length || !this.canCancelPo },
+      { id: 'cancelOrder', label: 'Revoke PO', variant: 'danger', icon: 'close', quick: true, hidden: (r) => !['Draft', 'Pending for Approval', 'Approved', 'Placed'].includes(r.poStatus) || !!r.grns?.length || !this.canCancelPo },
       { id: 'rejectRevoked', label: 'Reject PO', variant: 'danger', icon: 'close', quick: true, hidden: (r) => r.poStatus !== 'Cancelled' || !this.canCancelPo },
     ];
   }
