@@ -76,6 +76,17 @@ export class ReportFiltersComponent implements OnChanges {
   @Input() values: ReportFilterValues = {};
   /** Label of the single date column the From / To fields fold into. */
   @Input() dateLabel = 'Date';
+  /**
+   * Keep a date "is" filter as `onDates` (the List tab's param) instead of folding it into From / To.
+   * Then From / To mean the list's "after" / "before", so both tabs filter alike (the job sheet includes both days).
+   */
+  @Input() listDates = false;
+  /**
+   * List-only filters (the list's `filters` JSON param) the report has no field for. They show as pills,
+   * can be added, edited or removed here, and go back out as `filters` in the emitted values.
+   */
+  @Input() extraColumns: DataGridColumn[] = [];
+  @Input() extra: Filter[] = [];
   @Output() valuesChange = new EventEmitter<ReportFilterValues>();
 
   @ViewChild('bar', { static: true }) bar!: FilterBarComponent;
@@ -88,11 +99,17 @@ export class ReportFiltersComponent implements OnChanges {
     this.columns = [
       ...(this.fields.some((f) => f.type === 'date') ? [{ key: DATE_KEY, label: this.dateLabel, type: 'date' } as DataGridColumn] : []),
       ...optionFields.map((f) => ({ key: f.key, label: f.label, filterOptions: f.options || [] }) as DataGridColumn),
+      ...this.extraColumns,
     ];
 
     const v = this.values || {};
     const filters: Filter[] = [];
-    if (v['fromDate'] && v['fromDate'] === v['toDate']) filters.push({ key: DATE_KEY, op: 'on', value: v['fromDate'] });
+    const onDates = this.listDates ? ids(v['onDates']) : [];
+    if (onDates.length) filters.push({ key: DATE_KEY, op: 'on', value: onDates.length === 1 ? onDates[0] : onDates });
+    if (this.listDates) {
+      if (v['fromDate']) filters.push({ key: DATE_KEY, op: 'after', value: v['fromDate'] });
+      if (v['toDate']) filters.push({ key: DATE_KEY, op: 'before', value: v['toDate'] });
+    } else if (v['fromDate'] && v['fromDate'] === v['toDate']) filters.push({ key: DATE_KEY, op: 'on', value: v['fromDate'] });
     else {
       if (v['fromDate']) filters.push({ key: DATE_KEY, op: 'after', value: v['fromDate'] });
       if (v['toDate']) filters.push({ key: DATE_KEY, op: 'before', value: v['toDate'] });
@@ -101,7 +118,7 @@ export class ReportFiltersComponent implements OnChanges {
       const vals = ids(v[f.key]);
       if (vals.length) filters.push({ key: f.key, op: v[f.key + 'Not'] ? 'isNot' : 'is', value: vals.length === 1 ? vals[0] : vals });
     }
-    this.filters = filters;
+    this.filters = [...filters, ...(this.extra || [])];
   }
 
   onChange(filters: Filter[]): void {
@@ -115,7 +132,11 @@ export class ReportFiltersComponent implements OnChanges {
     }
     const of = (op: string) => filters.find((x) => x.key === DATE_KEY && x.op === op)?.value;
     const on = ids(of('on')).sort();
-    if (on.length) {
+    if (this.listDates) {
+      out['onDates'] = on.length ? on.join(',') : null;
+      out['fromDate'] = of('after') || null;
+      out['toDate'] = of('before') || null;
+    } else if (on.length) {
       // "is" on one or more days reads as the span they cover.
       out['fromDate'] = on[0];
       out['toDate'] = on[on.length - 1];
@@ -123,6 +144,10 @@ export class ReportFiltersComponent implements OnChanges {
       out['fromDate'] = of('after') || null;
       out['toDate'] = of('before') || null;
     }
+    // Everything the report has no field for rides along as the list's `filters` JSON param.
+    const own = new Set([DATE_KEY, ...this.fields.map((f) => f.key)]);
+    const extra = filters.filter((f) => !own.has(f.key)).map(({ key, op, value }) => ({ key, op, value }));
+    if (this.extraColumns.length) out['filters'] = extra.length ? JSON.stringify(extra) : null;
     this.valuesChange.emit(out);
   }
 }

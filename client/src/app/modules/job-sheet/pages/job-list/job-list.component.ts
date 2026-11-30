@@ -49,7 +49,7 @@ import { environment } from 'src/environments/environment';
 import { filtersToParams, listFiltersToParams, listParamsToFilters, splitMultiValues, UrlFilterSpec } from 'src/app/shared/components/filter-bar/url-filters';
 import { DataGridFilter } from 'src/app/shared/components/data-grid/data-grid.model';
 /** Job grid filters the Report tab shares through the URL (same param names the report reads). */
-const JOB_URL_FILTERS: UrlFilterSpec[] = [
+export const JOB_URL_FILTERS: UrlFilterSpec[] = [
   { key: 'createdDate', date: true },
   { key: 'salesPerson', param: 'salesPerson' },
   { key: 'customerName', param: 'customer' },
@@ -89,6 +89,11 @@ const holdChoices = (allowAdvance: boolean) => ({
 const MANUAL_STATUSES: readonly string[] = [allocateStatus.Pending, allocateStatus.OnHold,allocateStatus.Completed, LOST_STATUS];
 const jobStatusLabel = (v: unknown): string => (v === JobStatus.WorkInProgress ? 'In Progress' : v ? String(v) : '—');
 const allocateStatusLabel =(v: unknown): string => ALLOCATE_STATUS_LABELS[String(v)] ?? (v ? String(v) : '—');
+/** List-only filter columns the Report tab also offers, so a status filter shows (and can be changed) on both tabs. */
+export const JOB_REPORT_EXTRA_COLUMNS: DataGridColumn[] = [
+  { key: 'allocateStatus', label: 'Allocate Status', filterOptions: Object.entries(ALLOCATE_STATUS_LABELS).map(([value, label]) => ({ value, label })) } as DataGridColumn,
+  { key: 'status', label: 'Job Status', filterOptions: Object.values(JobStatus).map((s) => ({ value: s, label: jobStatusLabel(s) })) } as DataGridColumn,
+];
 
 type WorkflowState = { status: 'loading' | 'ready' | 'error'; timeline: JobWorkflowTimeline | null };
 
@@ -467,10 +472,11 @@ export class JobListComponent {
 
   /** The report reads the same params, so it opens on exactly the list's filters. */
   get reportQueryParams(): Record<string, any> {
-    const key = JSON.stringify(this.uiFilters);
+    // Every filter and the search go across (not just the four the report has controls for), so its totals match the All tab.
+    const key = JSON.stringify([this.uiFilters, this.searchQuery]);
     if (key !== this.reportParamsKey) {
       this.reportParamsKey = key;
-      this.reportParamsCache = filtersToParams(this.uiFilters, JOB_URL_FILTERS);
+      this.reportParamsCache = { ...listFiltersToParams(this.uiFilters, JOB_URL_FILTERS), search: this.searchQuery || null };
     }
     return this.reportParamsCache;
   }

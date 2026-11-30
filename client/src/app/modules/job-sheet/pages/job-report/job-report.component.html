@@ -14,7 +14,7 @@
             </div>
 
             <div class="flex items-center gap-2 shrink-0">
-                <app-report-filters #rf [fields]="filterFields" [values]="filters" (valuesChange)="onFilterChange($event)"></app-report-filters>
+                <app-report-filters #rf [fields]="filterFields" [values]="filters" [listDates]="true" [extraColumns]="extraColumns" [extra]="extraList" (valuesChange)="onFilterChange($event)"></app-report-filters>
                 <app-action-button variant="tool" (click)="exportExcel()" [disabled]="!jobs.length">
                     <ng-icon name="heroArrowDownTray" class="h-4 w-4 text-gray-500 dark:text-gray-400"></ng-icon>
                     Excel

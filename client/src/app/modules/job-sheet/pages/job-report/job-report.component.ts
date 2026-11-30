@@ -4,7 +4,10 @@ import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, } from '@angular/router';
 import { NgIcon } from '@ng-icons/core';
 import { ApexAxisChartSeries, ApexChart, ApexDataLabels, ApexFill, ApexGrid, ApexLegend, ApexNonAxisChartSeries, ApexPlotOptions, ApexStroke, ApexTooltip, ApexXAxis, ApexYAxis, ChartComponent } from 'ng-apexcharts';
-import { Observable, Subscription, filter, shareReplay, switchMap, take } from 'rxjs';
+import { Observable, Subscription, filter, forkJoin, of, shareReplay, switchMap, take } from 'rxjs';
+import { listParamsToFilters, splitMultiValues } from 'src/app/shared/components/filter-bar/url-filters';
+import { DataGridFilter } from 'src/app/shared/components/data-grid/data-grid.model';
+import { JOB_REPORT_EXTRA_COLUMNS, JOB_URL_FILTERS } from '../job-list/job-list.component';
 
 import { JobService } from 'src/app/core/services/job/job.service';
 import { EmployeeService } from 'src/app/core/services/employee/employee.service';
@@ -23,7 +26,7 @@ import { KpiCardComponent, KpiDelta } from 'src/app/shared/components/kpi-card/k
 import { ActionButtonComponent } from 'src/app/shared/components/action-button/action-button.component';
 import { ViewToggleComponent } from 'src/app/shared/components/view-toggle/view-toggle.component';
 import { FilterPillsComponent } from 'src/app/shared/components/filter-bar/filter-pills.component';
-import { ReportFilterField, ReportFilterValues, ReportFiltersComponent, listParamsFrom, matchesReportValue, readReportValues } from 'src/app/shared/components/report-filters/report-filters.component';
+import { ReportFilterField, ReportFilterValues, ReportFiltersComponent, readReportValues } from 'src/app/shared/components/report-filters/report-filters.component';
 import { SfOption } from 'src/app/shared/components/smart-form';
 
 type TrendChart = {
@@ -131,7 +134,13 @@ export class JobReportComponent implements OnInit, OnDestroy {
   breadcrumbs: DataGridBreadcrumb[] = [{ label: 'Home', link: '/' }, { label: 'Job Sheet', link: '/job-sheet' }];
 
   jobs: getJob[] = [];
-  private allJobs: getJob[] = [];
+  private gridFilters: Omit<DataGridFilter, 'id'>[] = [];
+  private search = '';
+  /** The list's extra filters (its `filters` JSON param), passed back untouched when linking to the list. */
+  private extraFilters: string | null = null;
+  /** The same list-only filters, parsed, so the report shows them as pills too. */
+  extraList: Omit<DataGridFilter, 'id'>[] = [];
+  readonly extraColumns = JOB_REPORT_EXTRA_COLUMNS;
   previousJobs: getJob[] | null = null;
   loading = true;
   failed = false;
@@ -168,7 +177,6 @@ export class JobReportComponent implements OnInit, OnDestroy {
 
   private subscriptions = new Subscription();
   private fetchSub?: Subscription;
-  private loaded = false;
   private themeObserver?: MutationObserver;
   private access?: string;
   private userId?: string;
@@ -191,9 +199,15 @@ export class JobReportComponent implements OnInit, OnDestroy {
     this.subscriptions.add(
       this._route.queryParams.subscribe((params) => {
         this.filters = readReportValues(params, this.filterFields);
-        // Filters are applied in the browser, so the jobs are fetched once and only re-sliced on later filter changes.
-        if (this.loaded) this.applyFilters();
-        else this.fetch();
+        // `onDates` stays its own filter (the list's "is"), not folded into From / To.
+        const onDates = params['onDates'] ? String(params['onDates']) : null;
+        if (onDates) this.filters = { ...this.filters, onDates, fromDate: params['fromDate'] || null, toDate: params['toDate'] || null };
+        // Same grid filters and search the List tab sends, so the server returns the same jobs it counts there.
+        this.gridFilters = splitMultiValues(listParamsToFilters(params, JOB_URL_FILTERS));
+        this.search = params['search'] || '';
+        this.extraFilters = params['filters'] || null;
+        try { const x = this.extraFilters ? JSON.parse(this.extraFilters) : []; this.extraList = Array.isArray(x) ? x : []; } catch { this.extraList = []; }
+        this.fetch();
       })
     );
 
@@ -241,57 +255,42 @@ export class JobReportComponent implements OnInit, OnDestroy {
     this.filterFields = this.filterFields.map((f) => (f.key === key ? { ...f, options } : f));
   }
 
-  /** Jobs are fetched unfiltered (aside from access scoping) since there is no report endpoint; filters are applied client-side. */
+  /**
+   * Filtered on the server with the List tab's own filter logic (lean rows: no per-job lookups), so the
+   * report and the list always count the same jobs. The previous period, when there is one, comes in the same go.
+   */
   private fetch(): void {
     this.loading = true;
     this.failed = false;
-    this.previousJobs = null;
     this.fetchSub?.unsubscribe();
     this.fetchSub = this._employeeService.employeeData$.pipe(take(1), switchMap((employee) => {
         this.access = employee?.category?.privileges?.jobSheet?.viewReport;
         this.userId = employee?._id;
+        const base = { search: this.search, page: 1, row: 10000, status: null, access: this.access, userId: this.userId, allocateStatus: null, lean: true };
 
-        const filterData: filterJob = {
-          search: '',
-          page: 1,
-          row: 10000,
-          status: null,
-          access: this.access,
-          userId: this.userId,
-          allocateStatus: null,
-        };
-
-        return this._jobService.getJobs(filterData);
+        const current$ = this._jobService.getJobs({ ...base, filters: this.gridFilters } as filterJob);
+        const range = this.previousRange();
+        const previous$ = range
+          ? this._jobService.getJobs({ ...base, filters: this.gridFilters.filter((f) => f.key !== 'createdDate'), fromDate: range.from, toDate: range.to } as filterJob)
+          : of(null);
+        return forkJoin([current$, previous$]);
       })).subscribe({
-          next: (data: JobTable) => {
-            this.allJobs = data ? data.job : [];
-            this.loaded = true;
-            this.applyFilters();
+          next: ([data, prev]: [JobTable, JobTable | null]) => {
+            this.jobs = data ? data.job : [];
+            this.previousJobs = prev ? prev.job : null;
+            this.rebuild();
             this.loading = false;
           },
           error: () => {
-            this.allJobs = [];
             this.jobs = [];
+            this.previousJobs = null;
             this.loading = false;
             this.failed = true;
           },
         });
   }
 
-  private applyFilters(): void {
-    const from = this.filters['fromDate'] ? Date.parse(this.filters['fromDate']!) : null;
-    const to = this.filters['toDate'] ? Date.parse(this.filters['toDate']!) + 86400000 - 1 : null;
-
-    this.jobs = this.allJobs.filter((j) => {
-      if (!matchesReportValue(this.filters, 'salesPerson', j.salesPersonDetails?.[0]?._id)) return false;
-      if (!matchesReportValue(this.filters, 'department', j.departmentDetails?.[0]?._id)) return false;
-      if (!matchesReportValue(this.filters, 'customer', j.clientDetails?._id)) return false;
-      const created = Date.parse(j.createdDate);
-      if (from !== null && created < from) return false;
-      if (to !== null && created > to) return false;
-      return true;
-    });
-
+  private rebuild(): void {
     this.buildCharts();
     this.buildBreakdowns();
     // The Attention badge counts both lists, so never land on an empty one while the other has jobs.
@@ -299,30 +298,31 @@ export class JobReportComponent implements OnInit, OnDestroy {
       const other: AttentionKey = this.attentionKey === 'onHold' ? 'idle' : 'onHold';
       if (this.attentionCount(other)) this.attentionKey = other;
     }
-    this.fetchPrevious(from, to);
   }
 
   /**
-   * Comparison needs a bounded range: the previous period is the same number of days ending the
-   * day before `fromDate`. Without both dates there is nothing sensible to compare against.
+   * Comparison needs a bounded range: the previous period is the same number of days ending the day
+   * before the first one shown. Dates read the way the list reads them: "after" and "before" include
+   * their own day, "is" days are a span. Without both ends there is nothing to compare against.
    */
-  private fetchPrevious(from: number | null, to: number | null): void {
-    if (from === null || to === null || isNaN(from) || isNaN(to) || to < from) {
-      this.previousJobs = null;
-      return;
-    }
+  private previousRange(): { from: string; to: string } | null {
     const day = 86400000;
+    const dates = this.gridFilters.filter((f) => f.key === 'createdDate');
+    if (dates.length !== 1 && !(dates.length === 2 && dates.every((f) => f.op === 'after' || f.op === 'before'))) return null;
+    let from: number | null = null;
+    let to: number | null = null;
+    for (const f of dates) {
+      const vals = (Array.isArray(f.value) ? f.value : [f.value]).map((v: any) => Date.parse(String(v))).sort((a: number, b: number) => a - b);
+      if (f.op === 'on' || f.op === 'between') { from = vals[0]; to = vals[vals.length - 1]; }
+      else if (f.op === 'after') from = vals[0];
+      else if (f.op === 'before') to = vals[0];
+    }
+    if (from === null || to === null || isNaN(from) || isNaN(to) || to < from) return null;
     const spanDays = Math.round((to - from) / day) + 1;
-    const prevTo = from - 1;
+    const prevTo = from - day;
     const prevFrom = prevTo - (spanDays - 1) * day;
-
-    this.previousJobs = this.allJobs.filter((j) => {
-      if (!matchesReportValue(this.filters, 'salesPerson', j.salesPersonDetails?.[0]?._id)) return false;
-      if (!matchesReportValue(this.filters, 'department', j.departmentDetails?.[0]?._id)) return false;
-      if (!matchesReportValue(this.filters, 'customer', j.clientDetails?._id)) return false;
-      const created = Date.parse(j.createdDate);
-      return created >= prevFrom && created <= prevTo;
-    });
+    const iso = (t: number) => new Date(t).toISOString().slice(0, 10);
+    return { from: iso(prevFrom), to: iso(prevTo) };
   }
 
   /** Change of a KPI against the previous period. */
@@ -351,8 +351,9 @@ export class JobReportComponent implements OnInit, OnDestroy {
 
   /** Query params handed to the List tab, so switching back keeps the same slice of data. */
   get listQueryParams(): Record<string, string | null> {
-    // Everything, multi-picks and "is not" included: the list turns these back into the same grid filters.
-    return this.filters;
+    // Report values (multi-picks and "is not" included), plus the list-only grid filters and search that came in
+    // with the URL, so the list lands on the same jobs the report counted.
+    return { ...this.filters, filters: this.extraFilters, search: this.search || null };
   }
 
   // ---- KPIs ----------------------------------------------------------------------------------
@@ -591,9 +592,23 @@ export class JobReportComponent implements OnInit, OnDestroy {
     });
   }
 
-  /** A KPI card opens the list on the matching status view, keeping the report's filters. */
+  /**
+   * A KPI card opens the list with the report's filters plus a Status filter for that card, on the All tab, so the
+   * status shows as one more chip next to the others instead of swapping the list onto a status tab.
+   */
   openList(view = 'all'): void {
-    this._router.navigate(['/job-sheet'], { queryParams: { ...this.listQueryParams, view: view === 'all' ? null : view } });
+    const status: Record<string, allocateStatus> = {
+      pending: allocateStatus.Pending, 'open-to-work': allocateStatus.OpenToWork,
+      'in-progress': allocateStatus.WorkInProgress, completed: allocateStatus.Completed,
+    };
+    let extra: any[] = [];
+    try { extra = this.extraFilters ? JSON.parse(this.extraFilters) : []; } catch { extra = []; }
+    if (!Array.isArray(extra)) extra = [];
+    extra = extra.filter((f) => f?.key !== 'allocateStatus');
+    if (status[view]) extra.push({ key: 'allocateStatus', op: 'is', value: status[view] });
+    this._router.navigate(['/job-sheet'], {
+      queryParams: { ...this.listQueryParams, filters: extra.length ? JSON.stringify(extra) : null, view: null },
+    });
   }
 
   // ---- Attention -------------------------------------------------------------------------------

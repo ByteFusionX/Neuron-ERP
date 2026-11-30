@@ -102,8 +102,9 @@ const buildJobGridQuery = (search: unknown, filters: unknown, sortKey: unknown, 
             const next = new Date(day.getTime() + DAY);
             if (op === 'notOn') add({ $or: [{ [field]: { $lt: day } }, { [field]: { $gte: next } }, { [field]: null }] });
             if (op === 'on') add({ [field]: { $gte: day, $lt: next } });
-            else if (op === 'before') add({ [field]: { $lt: day } });
-            else if (op === 'after') add({ [field]: { $gte: next } });
+            // Job sheet dates include the picked day: "after" = from that day, "before" = up to that day.
+            else if (op === 'before') add({ [field]: { $lt: next } });
+            else if (op === 'after') add({ [field]: { $gte: day } });
             continue;
         }
         if (key === 'lpoValue') {
@@ -329,7 +330,9 @@ export const jobList = async (req: Request, res: Response, next: NextFunction) =
         const { allocateStatus: _ignored, ...matchWithoutStatus } = matchFilters;
         // Callers that only need a badge number (countOnly) or never read the per-status totals (skipStatusCounts) skip those queries.
         const countOnly = req.body.countOnly === true;
-        const skipStatusCounts = countOnly || req.body.skipStatusCounts === true;
+        // The report only reads the job's own fields and the base lookups, so it skips the per-row extras.
+        const lean = req.body.lean === true;
+        const skipStatusCounts = countOnly || lean || req.body.skipStatusCounts === true;
         const statusCounts = skipStatusCounts ? Promise.resolve([]) : jobModel.aggregate([
             ...jobBasePipeline(salesPerson, qatarUsdRate, ownMatch(false)),
             ...withoutPiStages,
@@ -338,7 +341,18 @@ export const jobList = async (req: Request, res: Response, next: NextFunction) =
         ]);
 
         const [jobData, jobTotal, statusRows] = await Promise.all([
-            countOnly ? Promise.resolve([]) : jobModel.aggregate([
+            countOnly ? Promise.resolve([]) : lean ? jobModel.aggregate([
+                ...baseStages,
+                { $sort: gridQuery.sort },
+                { $skip: skipNum },
+                { $limit: row },
+                { $project: {
+                    _id: 1, jobId: 1, status: 1, allocateStatus: 1, lpoValue: 1, createdDate: 1, updatedDate: 1,
+                    'clientDetails._id': 1, 'clientDetails.companyName': 1,
+                    'salesPersonDetails._id': 1, 'salesPersonDetails.firstName': 1, 'salesPersonDetails.lastName': 1,
+                    'departmentDetails._id': 1, 'departmentDetails.departmentName': 1,
+                } },
+            ]) : jobModel.aggregate([
                 ...baseStages,
                 { $sort: gridQuery.sort },
                 { $skip: skipNum },
