@@ -187,14 +187,16 @@ export class JobListComponent {
   rows: getJob[] = [];
   columns: DataGridColumn<getJob>[] = [];
   rowActions: DataGridRowAction<getJob>[] = [];
+  // Duplicates only show in All and Duplicate.
+  private static readonly NOT_DUP_FILTER = { id: 2, key: 'isDuplicate' as any, op: 'eq' as const, value: false };
   views: DataGridView<getJob>[] = [
     { id: 'all', label: 'All', filters: [] },
-    { id: 'pending', label: 'Pending', filters: [{ id: 1, key: 'allocateStatus', op: 'eq', value: allocateStatus.Pending }] },
-    { id: 'open-to-work', label: 'Open To Work', filters: [{ id: 1, key: 'allocateStatus', op: 'eq', value: allocateStatus.OpenToWork }] },
-    { id: 'in-progress', label: 'In Progress', filters: [{ id: 1, key: 'allocateStatus', op: 'eq', value: allocateStatus.WorkInProgress }] },
-    { id: 'completed', label: 'Completed', filters: [{ id: 1, key: 'allocateStatus', op: 'eq', value: allocateStatus.Completed }] },
-    { id: 'on-hold', label: 'On Hold', filters: [{ id: 1, key: 'allocateStatus', op: 'eq', value: allocateStatus.OnHold }] },
-    { id: 'lost', label: 'Lost', filters: [{ id: 1, key: 'allocateStatus', op: 'eq', value: allocateStatus.Lost }] },
+    { id: 'pending', label: 'Pending', filters: [{ id: 1, key: 'allocateStatus', op: 'eq', value: allocateStatus.Pending }, JobListComponent.NOT_DUP_FILTER] },
+    { id: 'open-to-work', label: 'Open To Work', filters: [{ id: 1, key: 'allocateStatus', op: 'eq', value: allocateStatus.OpenToWork }, JobListComponent.NOT_DUP_FILTER] },
+    { id: 'in-progress', label: 'In Progress', filters: [{ id: 1, key: 'allocateStatus', op: 'eq', value: allocateStatus.WorkInProgress }, JobListComponent.NOT_DUP_FILTER] },
+    { id: 'completed', label: 'Completed', filters: [{ id: 1, key: 'allocateStatus', op: 'eq', value: allocateStatus.Completed }, JobListComponent.NOT_DUP_FILTER] },
+    { id: 'on-hold', label: 'On Hold', filters: [{ id: 1, key: 'allocateStatus', op: 'eq', value: allocateStatus.OnHold }, JobListComponent.NOT_DUP_FILTER] },
+    { id: 'lost', label: 'Lost', filters: [{ id: 1, key: 'allocateStatus', op: 'eq', value: allocateStatus.Lost }, JobListComponent.NOT_DUP_FILTER] },
     { id: 'duplicate', label: 'Duplicate', filters: [{ id: 1, key: 'isDuplicate' as any, op: 'eq', value: true }] },
   ];
   bulkActions: DataGridBulkAction[] = [];

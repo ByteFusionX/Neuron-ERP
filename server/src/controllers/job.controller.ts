@@ -414,9 +414,9 @@ export const jobList = async (req: Request, res: Response, next: NextFunction) =
 
         if (!lean) await attachJourneyStatus(jobData as any[]);
         const statusTotals: Record<string, number> = {};
-        (statusRows as { _id: string; count: number }[]).forEach((r) => { statusTotals[r._id] = r.count; });
+        (statusRows as { _id: string; count: number; duplicates?: number }[]).forEach((r) => { statusTotals[r._id] = r.count - (r.duplicates ?? 0); });
         const duplicate = (statusRows as { duplicates?: number }[]).reduce((t, r) => t + (r.duplicates ?? 0), 0);
-        const viewCounts = { all: Object.values(statusTotals).reduce((a, b) => a + b, 0), ...statusTotals, duplicate };
+        const viewCounts = { ...statusTotals, all: Object.values(statusTotals).reduce((a, b) => a + b, 0) + duplicate, duplicate };
         return res.status(200).json({ total: jobTotal[0]?.total ?? 0, totalLpo: jobTotal[0]?.totalLpo ?? 0, job: jobData, statusTotals, viewCounts });
     } catch (error) {
         console.log(error)
