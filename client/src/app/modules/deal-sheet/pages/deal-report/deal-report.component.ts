@@ -198,9 +198,9 @@ export class DealReportComponent implements OnInit, OnDestroy {
   }
 
   /** A KPI card opens the matching deal sheet list tab. */
-  openList(status?: StatusKey | 'revoked'): void {
-    const route = !status ? '/deal-sheet/dealsheets' : status === 'revoked' ? '/deal-sheet/revokeds' : STATUS_META[status].route;
-    this._router.navigate([route]);
+  /** A KPI card opens the All list with the report's filters plus the card's own status slice (as on the quotation report). */
+  openList(status?: StatusKey): void {
+    this._router.navigate(['/deal-sheet/dealsheets'], { queryParams: { ...this.listQueryParams, ...(status ? { status, statusNot: null } : {}) } });
   }
 
   // ---- Charts ----------------------------------------------------------------------------------
