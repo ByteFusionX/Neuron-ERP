@@ -524,10 +524,15 @@ export class JobListComponent {
   /** The report reads the same params, so it opens on exactly the list's filters. */
   get reportQueryParams(): Record<string, any> {
     // Every filter and the search go across (not just the four the report has controls for), so its totals match the All tab.
-    const key = JSON.stringify([this.uiFilters, this.searchQuery]);
+    // A status tab's own filter goes too (as a chip), so the report counts the tab's jobs, not every job.
+    const tabFilters = this.viewFilters()
+      .filter((v) => !this.uiFilters.some((f) => f.key === v.key))
+      .map((f) => ({ key: f.key, op: f.op, value: f.value }));
+    const filters = [...this.uiFilters, ...tabFilters];
+    const key = JSON.stringify([filters, this.searchQuery]);
     if (key !== this.reportParamsKey) {
       this.reportParamsKey = key;
-      this.reportParamsCache = { ...listFiltersToParams(this.uiFilters, JOB_URL_FILTERS), search: this.searchQuery || null };
+      this.reportParamsCache = { ...listFiltersToParams(filters, JOB_URL_FILTERS), search: this.searchQuery || null };
     }
     return this.reportParamsCache;
   }
