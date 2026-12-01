@@ -308,23 +308,6 @@ export const createPurchaseOrder = async (req: Request, res: Response) => {
       }
     }
 
-    // Same PR + same supplier already has a rejected LPO (e.g. after a PR revoke and re-approval):
-    // update that LPO with the new lines/terms and resend it, keeping its number, instead of raising another.
-    if (!originalPoId && !stockHoldId) {
-      const rejected = await PurchaseOrder.findOne({
-        purchaseId: new mongoose.Types.ObjectId(purchaseId),
-        supplierId: new mongoose.Types.ObjectId(supplierId),
-        poStatus: 'Rejected',
-      }).sort({ updatedAt: -1 });
-      if (rejected) {
-        req.params.id = String(rejected._id);
-        req.body = {
-          items, placeOfDelivery, shippingTerms, subject, termsAndCondition, poDate, discount,
-        };
-        return resendPurchaseOrder(req, res);
-      }
-    }
-
     // Copy currency + saved rate from the PR, else the quote; never recompute.
     let currencyStamp: any = {};
     if (existingPurchaseRequest.currency) {
@@ -334,6 +317,29 @@ export const createPurchaseOrder = async (req: Request, res: Response) => {
     } else if (jobId) {
       const job = await jobModel.findById(jobId);
       if (job && job.quoteId) currencyStamp = dealCurrencyStampFrom(await Quotation.findById(job.quoteId));
+    }
+
+    // Same PR + same supplier already has a rejected LPO (e.g. after a PR revoke and re-approval):
+    // update that LPO with the new lines/terms and resend it, keeping its number, instead of raising another.
+    // Only its creator or a superadmin may resend it; anyone else gets a fresh LPO below.
+    if (!originalPoId && !stockHoldId) {
+      const isSuper = /^superadmin$/i.test(employee.category?.role ?? "");
+      const rejected = await PurchaseOrder.findOne({
+        purchaseId: new mongoose.Types.ObjectId(purchaseId),
+        supplierId: new mongoose.Types.ObjectId(supplierId),
+        poStatus: 'Rejected',
+        ...(isSuper ? {} : { createdBy: employee._id }),
+      }).sort({ updatedAt: -1 });
+      if (rejected) {
+        req.params.id = String(rejected._id);
+        req.body = {
+          items, placeOfDelivery, shippingTerms, subject, termsAndCondition, poDate, discount,
+          paymentTerms, deliveryTerms, etaTerms: etaTerms || deliveryTerms || undefined,
+        };
+        // Server-side only (not from the client): refresh currency/rate from the PR.
+        res.locals.currencyStamp = currencyStamp;
+        return resendPurchaseOrder(req, res);
+      }
     }
 
     // Create purchase order data with validated fields
@@ -2107,9 +2113,11 @@ export const resendPurchaseOrder = async (req: Request, res: Response) => {
       await stampItemCodes(edits.items);
       purchaseOrder.set('items', edits.items);
     }
-    for (const key of ['placeOfDelivery', 'shippingTerms', 'subject', 'termsAndCondition'] as const) {
+    for (const key of ['placeOfDelivery', 'shippingTerms', 'subject', 'termsAndCondition', 'paymentTerms', 'deliveryTerms'] as const) {
       if (typeof body[key] === 'string') edits[key] = body[key];
     }
+    if (typeof body.etaTerms === 'string' && body.etaTerms.trim()) edits.etaTerms = body.etaTerms;
+    if (res.locals.currencyStamp && Object.keys(res.locals.currencyStamp).length) Object.assign(edits, res.locals.currencyStamp);
     if (body.poDate) edits.poDate = new Date(body.poDate);
     if (body.discount !== undefined && Number(body.discount) >= 0) edits.discount = Number(body.discount);
 
