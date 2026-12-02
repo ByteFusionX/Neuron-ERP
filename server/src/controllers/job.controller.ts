@@ -521,7 +521,7 @@ export const updateJobStatus = async (req: Request, res: Response, next: NextFun
         const reason = String(req.body.reason ?? '').trim();
         const { jobId } = req.params;
         if (!ObjectId.isValid(jobId)) return res.status(400).json({ success: false, message: 'Invalid job ID' });
-        const targetTab = JOB_STATUS_TAB[status];
+        let targetTab = JOB_STATUS_TAB[status];
         if (!targetTab) {
             return res.status(400).json({ success: false, message: `Status must be one of: ${Object.keys(JOB_STATUS_TAB).join(', ')}` });
         }
@@ -538,6 +538,8 @@ export const updateJobStatus = async (req: Request, res: Response, next: NextFun
         if (backToPending && job.allocateStatus !== allocateStatus.OnHold) {
             return res.status(409).json({ success: false, message: 'Only a job that is on hold can be moved back to Pending' });
         }
+        // A job allocated while on hold goes straight to Open To Work when the hold is lifted.
+        if (backToPending && job.allocateType) targetTab = allocateStatus.OpenToWork;
         if (job.status === status && job.allocateStatus === targetTab && !job.isDuplicate) {
             return res.status(200).json({ success: true, status, allocateStatus: targetTab });
         }
@@ -1048,7 +1050,9 @@ export const updateAllocateType = async (req: Request, res: Response, next: Next
         }
 
         // Allocation moves a job forward (Pending -> Open To Work); it must never pull a started or finished job back.
-        if (currentJob.allocateStatus !== allocateStatus.Pending && currentJob.allocateStatus !== allocateStatus.OpenToWork) {
+        // A job on hold can be allocated too: the scope is recorded and the hold stays until it is lifted.
+        const wasOnHold = currentJob.allocateStatus === allocateStatus.OnHold;
+        if (!wasOnHold && currentJob.allocateStatus !== allocateStatus.Pending && currentJob.allocateStatus !== allocateStatus.OpenToWork) {
             return res.status(409).json({
                 success: false,
                 message: `Job is already ${currentJob.allocateStatus}; it can no longer be allocated`
@@ -1068,7 +1072,7 @@ export const updateAllocateType = async (req: Request, res: Response, next: Next
             { _id: id },
             {
                 ...(allocator ? { allocatedBy: allocator._id } : {}), allocatedAt: new Date(),
-                allocateType: derivedType, productDistribution, projectInstallation, amc, allocateStatus: allocateStatus.OpenToWork, updatedDate: new Date(),
+                allocateType: derivedType, productDistribution, projectInstallation, amc, allocateStatus: wasOnHold ? allocateStatus.OnHold : allocateStatus.OpenToWork, updatedDate: new Date(),
                 ...(buyer ? { procurementPerson: buyer._id } : {}),
                 ...(deadline ? { deadline } : {}),
             },
@@ -1083,7 +1087,7 @@ export const updateAllocateType = async (req: Request, res: Response, next: Next
             summary: `Allocated: ${scopeLabel}`,
             changes: [
                 { label: 'Scope', from: currentJob.allocateType || '—', to: scopeLabel },
-                { label: 'Allocation status', from: String(currentJob.allocateStatus), to: allocateStatus.OpenToWork },
+                ...(wasOnHold ? [] : [{ label: 'Allocation status', from: String(currentJob.allocateStatus), to: allocateStatus.OpenToWork }]),
             ],
         });
 
@@ -1285,8 +1289,8 @@ export const transferProcurementPerson = async (req: Request, res: Response, nex
             return res.status(404).json({ success: false, message: 'Job not found' });
         }
         // Saving the first PR moves the job to Work In Progress; the PR status below decides if reassignment is still allowed.
-        if (existingJob.allocateStatus !== allocateStatus.Pending && existingJob.allocateStatus !== allocateStatus.OpenToWork && existingJob.allocateStatus !== allocateStatus.WorkInProgress) {
-            return res.status(409).json({ success: false, message: 'Procurement can only be reallocated while the job is Pending, Open To Work or Work In Progress' });
+        if (![allocateStatus.Pending, allocateStatus.OpenToWork, allocateStatus.WorkInProgress, allocateStatus.OnHold].includes(existingJob.allocateStatus as allocateStatus)) {
+            return res.status(409).json({ success: false, message: 'Procurement can only be reallocated while the job is Pending, Open To Work, Work In Progress or On Hold' });
         }
         // Product distribution needs a deadline; it can be changed on reallocation too.
         let deadline: Date | null = null;
@@ -1323,10 +1327,15 @@ export const transferProcurementPerson = async (req: Request, res: Response, nex
             });
         }
 
+        // Handing distribution to a different buyer restarts the job at Pending; their open PRs carry over below. A hold stays.
+        const buyerChanged = needsBuyer && existingJob.procurementPerson?.toString() !== String(procurementPersonId);
+        const distribution = scopeGiven ? productDistribution : !!existingJob.productDistribution;
+        const resetToPending = buyerChanged && distribution && existingJob.allocateStatus !== allocateStatus.OnHold;
         const updateJob = await jobModel.findByIdAndUpdate(
             { _id: jobId },
             {
                 ...(needsBuyer ? { procurementPerson: procurementPersonId } : {}),
+                ...(resetToPending ? { allocateStatus: allocateStatus.Pending } : {}),
                 ...(scopeGiven ? {
                     productDistribution, projectInstallation, amc,
                     allocateType: productDistribution && projectInstallation ? allocateType.ProjectWithSupply
@@ -1366,6 +1375,7 @@ export const transferProcurementPerson = async (req: Request, res: Response, nex
             summary: scopeGiven ? `Reallocated: ${scopeLabel}` : 'Procurement person transferred',
             changes: [
                 ...(scopeGiven ? [{ label: 'Scope', from: existingJob.allocateType || '—', to: scopeLabel }] : []),
+                ...(resetToPending && existingJob.allocateStatus !== allocateStatus.Pending ? [{ label: 'Allocation status', from: existingJob.allocateStatus, to: allocateStatus.Pending }] : []),
                 ...(needsBuyer ? [{ label: 'Procurement person', from: await employeeLabel(previousProcurementId), to: await employeeLabel(newProcurementId) }] : []),
             ],
         });

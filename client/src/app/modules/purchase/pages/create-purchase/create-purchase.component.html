@@ -172,7 +172,7 @@
         <p class="text-[11px] uppercase tracking-wide text-gray-500">Discount</p>
         <p class="text-sm font-semibold tabular-nums text-gray-900 dark:text-gray-100">{{ (ie.discount() | number: '1.2-2')?.replace('.00', '') }}</p>
       </div>
-      <div>
+      <div *ngIf="!isJobLess">
         <p class="text-[11px] uppercase tracking-wide text-gray-500">PR margin</p>
         <p class="text-sm font-semibold tabular-nums" [ngClass]="prMarginTone(ie)">{{ (prMarginValue(ie) | number: '1.2-2')?.replace('.00', '') }} <span class="font-normal">({{ (prMarginPercent(ie) | number: '1.1-1')?.replace('.0', '') }}%)</span></p>
       </div>

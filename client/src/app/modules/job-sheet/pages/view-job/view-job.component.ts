@@ -518,7 +518,7 @@ export class ViewJobComponent implements OnInit {
   }
 
   get canAllocate(): boolean {
-    return !!this.job && this.canAllocateJobs && this.job.status !== JobStatus.completed && !this.job.allocateType && this.job.allocateStatus === allocateStatus.Pending;
+    return !!this.job && this.canAllocateJobs && this.job.status !== JobStatus.completed && !this.job.allocateType && (this.job.allocateStatus === allocateStatus.Pending || this.job.allocateStatus === allocateStatus.OnHold);
   }
 
   /** Only users with the allocate/reallocate privilege can hold; not an already held, paid, completed or lost job. */

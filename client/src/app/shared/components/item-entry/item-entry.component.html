@@ -504,7 +504,7 @@
                 <p *ngIf="option.errors?.['discountExceedsTotal']" class="mt-1 text-[11px] text-red-600">Discount is more than the selling total</p>
               </div>
             </div>
-            <div>
+            <div *ngIf="!hideDealFigures">
               <p class="text-[11px] uppercase tracking-wide text-gray-500 dark:text-gray-500">PR margin</p>
               <p class="text-sm font-semibold tabular-nums" [ngClass]="prMarginTone()">{{ (prMarginValue() | number: '1.2-2')?.replace('.00', '') }} <span class="font-normal">({{ (prMarginPercent() | number: '1.1-1')?.replace('.0', '') }}%)</span></p>
             </div>
@@ -519,7 +519,7 @@
               <p class="text-sm font-semibold tabular-nums text-gray-900 dark:text-gray-100">{{ (prTotalCost() | number: '1.2-2')?.replace('.00', '') }}</p>
             </div>
           </div>
-          <div *ngIf="isPurchase" class="ml-auto flex flex-wrap items-end gap-5 text-right">
+          <div *ngIf="isPurchase && !hideDealFigures" class="ml-auto flex flex-wrap items-end gap-5 text-right">
             <ng-container>
               <div>
                 <p class="text-[11px] uppercase tracking-wide text-gray-500 dark:text-gray-500">Margin</p>

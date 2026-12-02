@@ -8,6 +8,8 @@ interface ApprovalContext {
     discountPercent?: number | null;
     /** Employee who raised the request; they can never approve their own request. */
     requesterId?: any;
+    /** No route configured: any approve-privilege holder may decide the pending step. */
+    openToPrivileged?: boolean;
     [key: string]: any;
 }
 
@@ -153,6 +155,15 @@ const workflowConditionsMatch = (workflow: any, context?: ApprovalContext) => {
 };
 
 const PURCHASE_FLOW_FEATURES = ['purchaseApproval', 'poApproval'];
+
+/** A route counts as configured once Settings holds an enabled step other than the pinned Admin one. */
+export const isRouteConfigured = async (feature: string) => {
+    const adminRole = await Category.findOne({ role: /^superadmin$/i }).select('_id').lean();
+    return !!(await Workflow.exists({
+        feature,
+        steps: { $elemMatch: { enabled: { $ne: false }, ...(adminRole ? { role: { $ne: adminRole._id } } : {}) } },
+    }));
+};
 
 export const getWorkflowSteps = async (workflowFeature: string, employeeId: string, context?: ApprovalContext) => {
     try {
@@ -336,7 +347,8 @@ export const updateApprovalStatus = async (status: string, approvalStatus: any, 
         }
 
         // Admin sits on top of every workflow with no limits: they can act on whatever step is current.
-        const isAdmin = /^superadmin$/i.test(employee?.category?.role ?? '');
+        // openToPrivileged: no route is configured, so the caller (already checked for the approve privilege) acts like Admin.
+        const isAdmin = /^superadmin$/i.test(employee?.category?.role ?? '') || context?.openToPrivileged === true;
 
         // Everyone but Admin is barred from deciding their own request.
         if (!isAdmin && context?.requesterId && idsMatch(context.requesterId, employee._id)) {

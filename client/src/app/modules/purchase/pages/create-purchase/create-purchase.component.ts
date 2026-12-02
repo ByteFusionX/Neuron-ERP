@@ -163,8 +163,16 @@ export class CreatePurchaseComponent implements OnInit, AfterViewInit, OnDestroy
     untracked(() => this.markEntryPristine());
   });
 
+  /** General PR: its own discount (no suppliers to split it by), stored as supplierDiscounts.totalDiscount. */
+  private generalDiscount = signal<number | null>(null);
+
+  /** General PR: the discount typed in the item entry's bar. */
+  private typedGeneralDiscount(): number {
+    return Number(this.entryItems.getRawValue()?.[0]?.totalDiscount) || 0;
+  }
+
   entrySeed = computed<ItemEntryOptionValue[]>(() => [{
-    totalDiscount: null,
+    totalDiscount: this.isJobLess ? this.generalDiscount() || null : null,
     items: this.itemsList().map((item: any, i: number) => ({
       itemName: item.itemName || '',
       itemDetails: (item.itemDetails || []).map((d: any, j: number) => ({
@@ -977,6 +985,8 @@ export class CreatePurchaseComponent implements OnInit, AfterViewInit, OnDestroy
             this.poLockedLines = purchase.lockedLines || {};
             this.poUsage = purchase.poUsage || {};
             this.poDiscounts = (purchase as any).poDiscounts || {};
+            const savedGeneralDiscount = Number(purchase.supplierDiscounts?.totalDiscount) || 0;
+            this.generalDiscount.set(savedGeneralDiscount || null);
             if (purchase.items) {
               this.itemsList.set(purchase.items);
               this.patchItemsValuesWithPartNoIds(purchase.items);
@@ -1002,7 +1012,9 @@ export class CreatePurchaseComponent implements OnInit, AfterViewInit, OnDestroy
 
             this.openFirstStep(purchase.status);
 
-            const purchaseJobId = purchase.jobId?._id || purchase.jobId;
+            // General/manual PRs have no job; jobId can come back as an empty object, so only use a real id.
+            const rawJobId = purchase.jobId?._id ?? purchase.jobId;
+            const purchaseJobId = typeof rawJobId === 'string' && /^[a-f\d]{24}$/i.test(rawJobId) ? rawJobId : null;
             if (purchaseJobId) {
               this.jobService.getOneJob(purchaseJobId).subscribe({
                 next: (jobRes) => {
@@ -1225,6 +1237,7 @@ export class CreatePurchaseComponent implements OnInit, AfterViewInit, OnDestroy
 
     formValue.sourceType = this.isJobLess ? 'manual' : 'job';
     if (this.isJobLess) {
+      formValue.supplierDiscounts = { suppliers: this.typedSupplierDiscounts(), totalDiscount: this.typedGeneralDiscount() };
       delete formValue.jobId;
       delete formValue.dealSheetId;
     }
@@ -1404,6 +1417,12 @@ export class CreatePurchaseComponent implements OnInit, AfterViewInit, OnDestroy
       next: (res) => { if (res.success) this.discountsUnsaved = false; next(); },
       error: () => { this.toaster.error('Failed to save supplier discounts'); },
     }));
+  }
+
+  /** Per-supplier discounts in the form, in the shape the server stores. */
+  private typedSupplierDiscounts(): { supplierId: string; discount: number }[] {
+    const v = this.purchaseForm.get('supplierDiscounts')?.value;
+    return (v?.suppliers ?? []).map((s: any) => ({ supplierId: s.supplierId?._id ?? s.supplierId, discount: Number(s.discount) || 0 }));
   }
 
   /** Suppliers whose discount was typed in this session, so a typed 0 is kept instead of falling back to the deal's figure. */
@@ -1826,7 +1845,7 @@ export class CreatePurchaseComponent implements OnInit, AfterViewInit, OnDestroy
 
   /** Deal cost and margin sit in the totals bar on Compare & award only; Additional costs is too narrow for them. */
   get showDealFigures(): boolean {
-    return this.step === 3;
+    return this.step === 3 && !this.isJobLess;
   }
 
   /** Suppliers that can still get a discount: awarded and not already listed. */
@@ -2374,7 +2393,26 @@ export class CreatePurchaseComponent implements OnInit, AfterViewInit, OnDestroy
     const itemsWithPartNos = this.convertPartNoIdsToObjects(updatedItemsList);
     const itemsToSave = this.cleanItemsForBackend(itemsWithPartNos);
     
-    const handleSaveResponse = (res: any) => {
+    // A general PR's discount lives outside the items, so it is stored alongside them.
+    const generalDiscount = this.isJobLess ? this.typedGeneralDiscount() : null;
+    const saveGeneralDiscount = (id: string) => {
+      if (generalDiscount === null) return;
+      this.subscriptions.add(this.purchaseService.updatePurchase(id, { supplierDiscounts: { suppliers: this.typedSupplierDiscounts(), totalDiscount: generalDiscount } } as any).subscribe({
+        next: (r) => { if (r.success) this.discountsUnsaved = false; },
+        error: () => this.toaster.error('Failed to save discount'),
+      }));
+    };
+    const handleSaveResponse = (res: any, id: string) => {
+      if (res.success && generalDiscount !== null) {
+        // Set before the items reseed the entry, so the field keeps the typed figure.
+        this.generalDiscount.set(generalDiscount || null);
+        saveGeneralDiscount(id);
+      }
+      // Discounts typed on a supplier tab are not part of the items payload; store them with this save too.
+      if (res.success && generalDiscount === null) {
+        this.purchaseId = this.purchaseId || id;
+        this.saveDiscountsThen(() => {});
+      }
       if (res.success && res.data && res.data.items) {
         // Update itemsList with the saved items that have IDs from backend
         this.itemsList.set(res.data.items);
@@ -2389,7 +2427,7 @@ export class CreatePurchaseComponent implements OnInit, AfterViewInit, OnDestroy
     if (this.purchaseId) {
       this.subscriptions.add(
         this.purchaseService.updatePurchaseItems(this.purchaseId, itemsToSave).subscribe({
-          next: handleSaveResponse,
+          next: (res) => handleSaveResponse(res, this.purchaseId!),
           error: (error) => {
             console.error('Error saving item:', error);
             this.toaster.error('Failed to save item');
@@ -2402,7 +2440,7 @@ export class CreatePurchaseComponent implements OnInit, AfterViewInit, OnDestroy
       this.ensurePurchaseId().then((purchaseId) => {
         this.subscriptions.add(
           this.purchaseService.updatePurchaseItems(purchaseId, itemsToSave).subscribe({
-            next: handleSaveResponse,
+            next: (res) => handleSaveResponse(res, purchaseId),
             error: (error) => {
               console.error('Error saving item:', error);
               this.toaster.error('Failed to save item');

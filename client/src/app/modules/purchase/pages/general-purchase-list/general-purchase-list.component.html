@@ -32,10 +32,6 @@
 
         <ng-template #detailMetaTemplate let-row>
             <div class="gp-meta">
-                <p class="gp-meta-label">Supplier</p>
-                <p class="gp-meta-value">{{ row.supplierId?.supplierName || '-' }}</p>
-            </div>
-            <div class="gp-meta">
                 <p class="gp-meta-label">Amount</p>
                 <p class="gp-meta-value">{{ formatAmount(row) }}</p>
             </div>
@@ -51,8 +47,8 @@
 
         <!-- right: permanent, every tab (filled) -->
         <ng-template #detailFooterTemplate let-row>
-            <app-action-button variant="primary" (click)="onEditPurchase(row, $event)" icon="edit">Edit</app-action-button>
-            <app-action-button variant="primary" (click)="openFullPurchase(row, $event)" icon="view">Open full purchase</app-action-button>
+            <app-action-button *ngIf="canEdit(row)" variant="primary" (click)="onEditPurchase(row, $event)" icon="edit">Edit</app-action-button>
+            <app-action-button variant="primary" (click)="openFullPurchase(row, $event)" icon="view">View PR</app-action-button>
         </ng-template>
 
         <ng-template #detailTemplate let-row let-tab="tab">
@@ -63,6 +59,10 @@
 
                 <ng-container *ngSwitchCase="'items'">
                     <app-detail-table layout="list" title="Line items" [columns]="itemColumns" [rows]="itemRows(row)" showTotals [currency]="row.currency"></app-detail-table>
+                </ng-container>
+
+                <ng-container *ngSwitchCase="'approval'">
+                    <app-approval-journey [stages]="approvalJourney(row)" orientation="vertical" [rejectionNote]="null"></app-approval-journey>
                 </ng-container>
 
                 <ng-container *ngSwitchCase="'history'">
@@ -79,4 +79,5 @@
 <app-create-purchase *ngIf="editDrawerOpen" [drawer]="true" [editPurchaseId]="editDrawerPurchaseId" [sourceLocked]="true"
     (saved)="onEditDrawerSaved()" (closed)="onEditDrawerClosed()"></app-create-purchase>
 
-<app-initiate-lpo *ngIf="initiateLpoPurchaseId" [purchaseIdInput]="initiateLpoPurchaseId" (closed)="onInitiateLpoClosed()"></app-initiate-lpo>
+<app-create-purchase *ngIf="posDrawerOpen" [drawer]="true" [editPurchaseId]="editDrawerPurchaseId" [sourceLocked]="true" [posOnly]="true"
+    (saved)="onEditDrawerSaved()" (closed)="onPosDrawerClosed()"></app-create-purchase>

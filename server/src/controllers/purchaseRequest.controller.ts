@@ -7,7 +7,7 @@ import supplierModel from "../models/supplier.model";
 import Quotation from "../models/quotation.model";
 import { buildGridFilterMatch, GridFieldMap } from "../common/utils/grid-query";
 import { getEmployeeData, calculateDiscountPricePipe, calculateCostPricePipe, getUSDRated, buildPrivilegeAccessFilter, escapeRegex } from "../common/utils/util";
-import { getWorkflowSteps, updateApprovalStatus, rebuildPendingRoute } from "../services/workflow.service";
+import { getWorkflowSteps, updateApprovalStatus, rebuildPendingRoute, isRouteConfigured } from "../services/workflow.service";
 import { Server } from "socket.io";
 import { createNotificationWithPrivileges } from "./notification.controller";
 import { getNextSequence } from "../models/counter.model";
@@ -241,7 +241,7 @@ const getNewTabJobs = async (employeeId: any, isSuperAdmin: boolean, searchText:
         // A super admin oversees every job allocated to any buyer, in any status; everyone else sees only their own open ones.
         ...(isSuperAdmin
             ? { procurementPerson: { $exists: true, $ne: null } }
-            : { productDistribution: true, allocateStatus: allocateStatus.OpenToWork, procurementPerson: new ObjectId(String(employeeId)) }),
+            : { productDistribution: true, allocateStatus: { $in: [allocateStatus.OpenToWork, allocateStatus.Pending] }, procurementPerson: new ObjectId(String(employeeId)) }),
         _id: { $nin: withPr },
     }).populate({
         path: 'quoteId',
@@ -1222,7 +1222,7 @@ export const getPurchaseRequests = async (req: Request, res: Response, next: Nex
                             $cond: [{ $in: ['$status', ['New', 'In Progress', 'Rejected', 'Revoked']] }, '$status', { $ifNull: ['$overallStatus', '$status'] }]
                         },
                         _gpStatus: {
-                            $cond: [{ $eq: ['$status', 'New'] }, 'New', { $ifNull: ['$overallStatus', { $ifNull: ['$status', 'Pending'] }] }]
+                            $cond: [{ $in: ['$status', ['New', 'In Progress', 'Rejected', 'Revoked']] }, '$status', { $ifNull: ['$overallStatus', { $ifNull: ['$status', 'Pending'] }] }]
                         },
                     }
                 },
@@ -2705,7 +2705,12 @@ export const updatePurchaseRequestStatus = async (req: Request, res: Response, n
 
         const privileges = employee.category?.privileges;
         const isSuperAdmin = /^superadmin$/i.test(employee.category?.role ?? '');
-        if (status === 'approved' && !isSuperAdmin && !privileges?.purchase?.canApprovePR) {
+        const extraActive = !(employee as any).extraPrivilegesExpiresAt || new Date((employee as any).extraPrivilegesExpiresAt) > new Date();
+        const hasApprovePrivilege = isSuperAdmin || !!privileges?.purchase?.canApprovePR
+            || (extraActive && !!(employee as any).extraPrivileges?.purchase?.canApprovePR);
+        // No PR approval route saved yet: anyone holding the approve privilege may approve or reject.
+        const routeConfigured = await isRouteConfigured('purchaseApproval');
+        if ((status === 'approved' || !routeConfigured) && !hasApprovePrivilege) {
             return res.status(403).json({
                 success: false,
                 message: "You do not have permission to approve purchase requisitions",
@@ -2731,19 +2736,10 @@ export const updatePurchaseRequestStatus = async (req: Request, res: Response, n
         }
 
         if (!purchaseRequest.approvalStatus || purchaseRequest.approvalStatus.length === 0) {
-                return res.status(400).json({
-                    success: false,
-                message: "No approval workflow found for this purchase request",
-                    status: 400
-                });
-            }
-
-        const createdById = (purchaseRequest.createdBy as any)?._id || purchaseRequest.createdBy;
-        if (!/^superadmin$/i.test((employee as any).category?.role ?? '') && createdById?.toString() === employee._id?.toString()) {
-            return res.status(403).json({
+            return res.status(400).json({
                 success: false,
-                message: "You cannot approve or reject a purchase request that you created",
-                status: 403
+                message: "No approval workflow found for this purchase request",
+                status: 400
             });
         }
 
@@ -2762,7 +2758,7 @@ export const updatePurchaseRequestStatus = async (req: Request, res: Response, n
                 purchaseRequest.approvalStatus,
                 comment || '',
                 employee,
-                purchaseApprovalContext(purchaseRequest)
+                { ...purchaseApprovalContext(purchaseRequest), openToPrivileged: !routeConfigured }
             );
         } catch (error: any) {
             // Workflow refusals (not this approver's step, over the limit, nothing pending) are the caller's, not a server fault.
@@ -3301,7 +3297,8 @@ export const updatePurchaseRequest = async (req: Request, res: Response, next: N
             try {
                 const approvalStatus = await getWorkflowSteps(
                     'purchaseApproval',
-                    existingPurchaseRequest.createdBy.toString(),
+                    // After a reallocation the current buyer submits, so the route follows them, not the original creator.
+                    ((existingPurchaseRequest as any).procurementPerson || existingPurchaseRequest.createdBy).toString(),
                     purchaseApprovalContext({ ...existingPurchaseRequest.toObject(), ...updateData })
                 );
                 updateData.approvalStatus = approvalStatus;

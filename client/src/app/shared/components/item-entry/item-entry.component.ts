@@ -1691,6 +1691,8 @@ export class ItemEntryComponent implements OnInit, OnChanges, DoCheck, OnDestroy
         selling += (Number(d.quantity) || 0) * (Number(d.unitSellingPrice) || 0);
       });
     });
+    // General PRs have no selling price, so there is nothing to compare the discount with.
+    if (this.isPurchase && !selling) return null;
     return discount > selling + 0.005 ? { discountExceedsTotal: true } : null;
   };
 
@@ -3107,6 +3109,8 @@ export class ItemEntryComponent implements OnInit, OnChanges, DoCheck, OnDestroy
 
   /** Purchase: show only the lines this supplier is asked about (null = every line). */
   @Input() supplierScope: string | null = null;
+  /** General PR: no deal or selling price, so the totals bar shows PR cost and discount only. */
+  @Input() hideDealFigures = false;
 
   /** Lines handed to the scoped supplier by hand; shown under that supplier's tab only, the line's own supplier is untouched. */
   @Input() scopeLineKeys: string[] = [];

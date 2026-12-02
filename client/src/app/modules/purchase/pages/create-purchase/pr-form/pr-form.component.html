@@ -109,6 +109,7 @@
     <div [class.hidden]="switching">
     <app-item-entry
       mode="purchase"
+      [hideDealFigures]="isJobLess"
       [quoteLayout]="true"
       [externalAddButtons]="externalAddButtons"
       paletteTargetLabel="Purchase request"

@@ -797,7 +797,7 @@ export class JobListComponent {
 
   /** A job with allocate history (allocateType is set on first allocation) is reallocated, never allocated again. */
   canAllocate(row: getJob): boolean {
-    return this.canAllocateJobs && row.status !== JobStatus.completed && !row.allocateType && row.allocateStatus === allocateStatus.Pending;
+    return this.canAllocateJobs && row.status !== JobStatus.completed && !row.allocateType && (row.allocateStatus === allocateStatus.Pending || row.allocateStatus === allocateStatus.OnHold);
   }
 
   /** Losing a job is the other way out of Pending, so it shares the allocate permission. */
@@ -854,7 +854,7 @@ export class JobListComponent {
     // Only a job that has been allocated before can be reallocated (a new job gets Allocate instead); completed jobs get neither.
     // The server says why when a purchase request has locked it.
     return this.canTransferProcurementPerson && row.status !== JobStatus.completed && !!row.allocateType &&
-      (row.allocateStatus === allocateStatus.Pending || row.allocateStatus === allocateStatus.OpenToWork || row.allocateStatus === allocateStatus.WorkInProgress);
+      (row.allocateStatus === allocateStatus.Pending || row.allocateStatus === allocateStatus.OpenToWork || row.allocateStatus === allocateStatus.WorkInProgress || row.allocateStatus === allocateStatus.OnHold);
   }
 
   transferLabel(row: getJob): string {
