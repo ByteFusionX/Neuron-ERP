@@ -12,6 +12,8 @@ export interface DataGridColumn<T = any> {
   /** Column cannot be hidden from the column menu */
   locked?: boolean;
   width?: string;
+  /** Cap the cell's content width; longer text is cut with an ellipsis and shown in full on hover. */
+  maxWidth?: string;
   align?: 'left' | 'center' | 'right';
   editable?: boolean;
   editor?: DataGridEditorType;

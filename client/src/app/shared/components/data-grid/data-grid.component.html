@@ -382,7 +382,8 @@
                 [ngClass]="(alignOf(c) === 'right' ? 'text-right tabular-nums ' : alignOf(c) === 'center' ? 'text-center ' : '')
                            + (first ? 'font-medium !text-gray-900 dark:!text-gray-100 ' : '') + (c.cellClass?.(row) || '')">
 
-                <span class="inline-flex items-center gap-1.5 max-w-full" [class.flex-row-reverse]="alignOf(c) === 'right'">
+                <span class="inline-flex items-center gap-1.5 max-w-full" [class.flex-row-reverse]="alignOf(c) === 'right'"
+                  [style.max-width]="c.maxWidth" [attr.title]="c.maxWidth ? rawValue(row, c) : null">
                   <ng-container [ngSwitch]="c.type">
                     <span *ngSwitchCase="'badge'">
                       <span *ngIf="rawValue(row, c) != null && rawValue(row, c) !== ''; else noBadgeValue"
@@ -398,7 +399,7 @@
                     <span *ngSwitchCase="'date'" class="whitespace-nowrap">{{ rawValue(row, c) | date: 'dd MMM yyyy' }}</span>
                     <span *ngSwitchCase="'currency'" class="whitespace-nowrap font-medium text-gray-900 dark:text-gray-100">{{ rawValue(row, c) | currency: (c.currencyCode || 'QAR') : '' : '1.2-2' }}</span>
                     <span *ngSwitchCase="'number'">{{ rawValue(row, c) | number }}</span>
-                    <span *ngSwitchDefault class="truncate">{{ rawValue(row, c) ?? '—' }}</span>
+                    <span *ngSwitchDefault class="truncate min-w-0">{{ rawValue(row, c) ?? '—' }}</span>
                   </ng-container>
                 </span>
               </td>
