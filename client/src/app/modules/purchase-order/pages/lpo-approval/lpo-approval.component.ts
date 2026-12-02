@@ -89,6 +89,8 @@ export class LpoApprovalComponent implements OnInit, OnDestroy {
   private dialog = inject(MatDialog);
   private auditLog = inject(AuditLogService);
   private poWorkflowSteps: { id: string; label: string }[] = [];
+  /** No PO approval route in Settings: any canApprovePOs holder may decide. */
+  private poRouteConfigured = true;
   isSuperAdmin = false;
   canCancelPo = false;
   canInitiateLPO = false;
@@ -164,7 +166,9 @@ export class LpoApprovalComponent implements OnInit, OnDestroy {
       this.employeeService.employeeData$.subscribe((employee: any) => {
         this.isSuperAdmin = /^superadmin$/i.test(employee?.category?.role ?? '');
         this.canInitiateLPO = !!employee?.category?.privileges?.purchaseOrder?.canInitiateLPO;
-        this.canApprovePOs = !!employee?.category?.privileges?.purchaseOrder?.canApprovePOs;
+        const extraActive = !employee?.extraPrivilegesExpiresAt || new Date(employee.extraPrivilegesExpiresAt) > new Date();
+        this.canApprovePOs = !!employee?.category?.privileges?.purchaseOrder?.canApprovePOs
+          || (extraActive && employee?.extraPrivileges?.purchaseOrder?.canApprovePOs === true);
         this.canCancelPo = this.isSuperAdmin || /^admin$/i.test(employee?.category?.role ?? '') || !!employee?.category?.privileges?.purchaseOrder?.canCancel;
         this.currentEmployeeId = employee?._id ?? null;
         this.currentCategoryId = employee?.category?._id ?? null;
@@ -175,6 +179,7 @@ export class LpoApprovalComponent implements OnInit, OnDestroy {
         const steps = (response?.data?.[0]?.steps ?? []).filter((st: any) => st.enabled !== false && !/^superadmin$/i.test(st.role?.role ?? ''));
         this.poWorkflowSteps = [...steps].sort((a: any, b: any) => b.order - a.order)
           .map((st: any) => ({ id: String(st.role?._id ?? st.role), label: st.role?.categoryName ?? '—' }));
+        this.poRouteConfigured = this.poWorkflowSteps.length > 0;
       })
     );
   }
@@ -232,7 +237,7 @@ export class LpoApprovalComponent implements OnInit, OnDestroy {
       { id: 'resetWorkflow', label: 'Reset Workflow', icon: 'refresh', hidden: (r) => r.poStatus !== 'Pending for Approval' || !this.isSuperAdmin },
       { id: 'place', label: 'Place order', icon: 'check', quick: true, hidden: (r) => r.poStatus !== 'Approved' || !this.canInitiateLPO },
       { id: 'uploadDocuments', label: 'Upload documents', icon: 'upload', quick: true, hidden: (r) => !['Approved', 'Placed'].includes(r.poStatus) || !(this.isSuperAdmin || this.canInitiateLPO) },
-      { id: 'cancelOrder', label: 'Revoke PO', variant: 'danger', icon: 'close', quick: true, hidden: (r) => !['Draft', 'Pending for Approval', 'Approved', 'Placed'].includes(r.poStatus) || !!r.grns?.length || !this.canCancelPo },
+      { id: 'cancelOrder', label: 'Revoke PO', variant: 'danger', icon: 'close', quick: true, hidden: (r) => !['Approved', 'Placed'].includes(r.poStatus) || !!r.grns?.length || !this.canCancelPo },
       { id: 'rejectRevoked', label: 'Reject PO', variant: 'danger', icon: 'close', quick: true, hidden: (r) => r.poStatus !== 'Cancelled' || !this.canCancelPo },
     ];
   }
@@ -416,7 +421,7 @@ export class LpoApprovalComponent implements OnInit, OnDestroy {
     const createdById = row.createdBy?._id || row.createdBy;
     if (createdById && createdById === this.currentEmployeeId) return false;
     const steps = [...(row.approvalStatus || [])].sort((a: any, b: any) => a.step - b.step);
-    if (!steps.length || this.isSuperAdmin) return true;
+    if (!steps.length || this.isSuperAdmin || !this.poRouteConfigured) return true;
     const pending = steps.filter((a: any) => a.status === 'pending');
     return pending.filter((a: any) => a.step === pending[0]?.step).some((a: any) =>
       a.managerApproval ? String(a.approver) === this.currentEmployeeId : String(a.role?._id || a.role) === this.currentCategoryId

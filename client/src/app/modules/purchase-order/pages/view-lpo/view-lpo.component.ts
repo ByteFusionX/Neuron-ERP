@@ -44,6 +44,8 @@ type LpoPanelTab = 'pricing' | 'grn' | 'terms' | 'documents' | 'approval' | 'his
 import { InitiateLpoComponent } from '../initiate-lpo/initiate-lpo.component';
 
 import { DEFAULT_CURRENCY } from '../../../../shared/constants/currency';
+import { WorkflowService } from 'src/app/core/services/workflow.service';
+import { WorkflowFeature } from 'src/app/shared/interfaces/workflow.interface';
 @Component({
   selector: 'app-view-lpo',
   standalone: true,
@@ -86,6 +88,9 @@ export class ViewLpoComponent implements OnInit {
   private modal = inject(ModalService);
   private confirmDialog = inject(ConfirmDialogService);
   private employeeService = inject(EmployeeService);
+  private workflowService = inject(WorkflowService);
+  /** No PO approval route in Settings: any canApprovePOs holder may decide. */
+  private poRouteConfigured = true;
   private auditLog = inject(AuditLogService);
 
   /** Audit-log events; approve/reject are left out because the Approval history tab already shows them. */
@@ -406,12 +411,21 @@ export class ViewLpoComponent implements OnInit {
   }
 
   checkPrivileges(): void {
+    this.workflowService.getWorkflows({ feature: WorkflowFeature.PO_APPROVAL }).subscribe({
+      next: (response) => {
+        this.poRouteConfigured = (response?.data?.[0]?.steps ?? [])
+          .some((st: any) => st.enabled !== false && !/^superadmin$/i.test(st.role?.role ?? ''));
+      },
+      error: () => {},
+    });
     this.employeeService.employeeData$.subscribe((data) => {
       this.currentEmployeeId = data?._id || null;
       this.currentCategoryId = data?.category?._id || null;
       this.isSuperAdmin = /^superadmin$/i.test(data?.category?.role ?? '');
       if (data?.category?.privileges) {
-        this.canApprovePOs.set(data.category.privileges.purchaseOrder?.canApprovePOs || false);
+        const extraActive = !(data as any)?.extraPrivilegesExpiresAt || new Date((data as any).extraPrivilegesExpiresAt) > new Date();
+        this.canApprovePOs.set(!!data.category.privileges.purchaseOrder?.canApprovePOs
+          || (extraActive && (data as any)?.extraPrivileges?.purchaseOrder?.canApprovePOs === true));
         this.canInitiateLPO.set(data.category.privileges.purchaseOrder?.canInitiateLPO || false);
       }
     });
@@ -735,7 +749,7 @@ export class ViewLpoComponent implements OnInit {
 
   /** LPOs raised before the workflow was wired in have no steps and stay open to any approver. */
   isMyTurn(): boolean {
-    if (!this.approvalSteps.length) return true;
+    if (!this.approvalSteps.length || !this.poRouteConfigured) return true;
     if (this.isSuperAdmin) return true;
     return this.currentStepApprovals.some((a) =>
       a.managerApproval ? a.approver === this.currentEmployeeId : (a.role?._id || a.role) === this.currentCategoryId

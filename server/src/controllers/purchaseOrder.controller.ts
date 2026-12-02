@@ -17,7 +17,7 @@ import { checkAndUpdateJobCompletionStatus } from "./job.controller";
 import { Server } from "socket.io";
 import { createNotificationWithPrivileges } from "./notification.controller";
 import Employee from "../models/employee.model";
-import { getWorkflowSteps, updateApprovalStatus, rebuildPendingRoute } from "../services/workflow.service";
+import { getWorkflowSteps, updateApprovalStatus, rebuildPendingRoute, isRouteConfigured } from "../services/workflow.service";
 import { recordPrices } from "../services/supplierPrice.service";
 import { notify, notifyByPrivilege } from "../services/notify.service";
 import { onlyViewers, recipientsExcluding, safely, viewersOf } from "../services/workflowNotify.service";
@@ -80,6 +80,17 @@ const logPoAudit = (req: Request, po: any, action: string, summary: string, chan
 
 // LPO approval runs on its own "poApproval" workflow (Settings > Workflow > PO Approval); the amount is the LPO total after discount.
 const PO_WORKFLOW = 'poApproval';
+/** PO approval route set up in Settings; without one any canApprovePOs holder decides. */
+const poRouteConfigured = () => isRouteConfigured(PO_WORKFLOW);
+
+/** Superadmin, the role's canApprovePOs, or an unexpired extra canApprovePOs grant. */
+const hasPoApprovePrivilege = async (employee: any) => {
+  if (/^superadmin$/i.test(employee?.category?.role ?? "")) return true;
+  if (employee?.category?.privileges?.purchaseOrder?.canApprovePOs) return true;
+  const extraActive = !employee?.extraPrivilegesExpiresAt || new Date(employee.extraPrivilegesExpiresAt) > new Date();
+  return extraActive && employee?.extraPrivileges?.purchaseOrder?.canApprovePOs === true;
+};
+
 const lpoApprovalContext = (po: any) => {
   const subTotal = (po?.items || []).reduce((sum: number, item: any) => sum + (Number(item.totalCost) || 0), 0);
   return { amount: subTotal - (Number(po?.discount) || 0) };
@@ -1837,8 +1848,7 @@ export const approvePurchaseOrder = async (req: Request, res: Response) => {
       });
     }
 
-    const privileges = employee.category?.privileges;
-    if (!/^superadmin$/i.test(employee.category?.role ?? "") && !privileges?.purchaseOrder?.canApprovePOs) {
+    if (!(await hasPoApprovePrivilege(employee))) {
       return res.status(403).json({
         success: false,
         message: "You do not have permission to approve purchase orders",
@@ -1886,7 +1896,7 @@ export const approvePurchaseOrder = async (req: Request, res: Response) => {
     let nextSteps: any[] | undefined;
     if (purchaseOrder.approvalStatus?.length) {
       try {
-        nextSteps = await updateApprovalStatus('approved', purchaseOrder.toObject().approvalStatus, comment || '', employee, lpoApprovalContext(purchaseOrder));
+        nextSteps = await updateApprovalStatus('approved', purchaseOrder.toObject().approvalStatus, comment || '', employee, { ...lpoApprovalContext(purchaseOrder), openToPrivileged: !(await poRouteConfigured()) });
       } catch (workflowError) {
         return res.status(403).json({ success: false, message: plainError(workflowError) });
       }
@@ -1970,8 +1980,7 @@ export const rejectPurchaseOrder = async (req: Request, res: Response) => {
       });
     }
 
-    const privileges = employee.category?.privileges;
-    if (!/^superadmin$/i.test(employee.category?.role ?? "") && !privileges?.purchaseOrder?.canApprovePOs) {
+    if (!(await hasPoApprovePrivilege(employee))) {
       return res.status(403).json({
         success: false,
         message: "You do not have permission to reject purchase orders",
@@ -2017,7 +2026,7 @@ export const rejectPurchaseOrder = async (req: Request, res: Response) => {
     let rejectedSteps: any[] | undefined;
     if (purchaseOrder.approvalStatus?.length) {
       try {
-        rejectedSteps = await updateApprovalStatus('rejected', purchaseOrder.toObject().approvalStatus, comment || '', employee, lpoApprovalContext(purchaseOrder));
+        rejectedSteps = await updateApprovalStatus('rejected', purchaseOrder.toObject().approvalStatus, comment || '', employee, { ...lpoApprovalContext(purchaseOrder), openToPrivileged: !(await poRouteConfigured()) });
       } catch (workflowError) {
         return res.status(403).json({ success: false, message: plainError(workflowError) });
       }
