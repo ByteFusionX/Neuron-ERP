@@ -38,6 +38,7 @@ const normalizeBody = (body: any) => {
             ['itemsCost', 'itemsPrice', 'supplierDiscount', 'customerDiscount', 'additionalCost', 'totalCost', 'totalPrice']
                 .map((key) => [key, money(Number(body.summary?.[key]) || 0)]),
         ),
+        claimTerm: String(body.claimTerm || '').trim().slice(0, 100),
         expectedAmount: Math.max(0, money(Number(body.expectedAmount) || 0)),
         expectedDate: body.expectedDate && !isNaN(new Date(body.expectedDate).getTime()) ? new Date(body.expectedDate) : undefined,
         attention: String(body.attention || '').trim(),

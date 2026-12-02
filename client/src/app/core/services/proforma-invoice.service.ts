@@ -63,6 +63,8 @@ export interface ProformaInvoice {
   items: ProformaItem[];
   amount: number;
   summary?: ProformaSummary;
+  /** Short term printed on the claim line, e.g. "50% Advance" (not the full payment terms). */
+  claimTerm?: string;
   expectedAmount?: number;
   expectedDate?: string;
   status: ProformaStatus;
@@ -82,6 +84,7 @@ export type ProformaInvoicePayload = Pick<ProformaInvoice, 'attention' | 'paymen
   client: { customerId?: string; name: string };
   items: ProformaItem[];
   summary: ProformaSummary;
+  claimTerm?: string;
   expectedAmount: number;
   expectedDate: string;
 };
@@ -110,6 +113,7 @@ export function proformaToInvoice(pi: ProformaInvoice): any {
     subTotal: pi.amount,
     taxAmount: 0,
     paymentTerms: pi.paymentTerms,
+    claimTerm: pi.claimTerm || '',
     shipTo: pi.shipTo,
     dnNumbers: '',
     lpoRef: pi.lpoNo,

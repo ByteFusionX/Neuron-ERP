@@ -139,10 +139,9 @@ export class InvoiceService {
             : (invoice.claimAmount != null ? Number(invoice.claimAmount) || 0 : null);
         if (!invoice.isProforma && termsValue != null && (invoice.proformaInvoice || termsValue < net)) {
             const received = termsValue;
-            const terms = (invoice.paymentTerms || '').toString().trim();
+            const terms = (invoice.claimTerm || invoice.paymentTerms || '').toString().trim();
             tableBody.push(
                 [{ text: `${terms ? terms : 'Payment Received'}`, style: 'tableFooter', colSpan: 4, alignment: 'left' }, '', '', '', { text: this.fmt(received), style: 'tableFooter', alignment: 'right' }],
-                [{ text: `Balance Due (${currency})`, style: 'tableFooter', colSpan: 4, alignment: 'left' }, '', '', '', { text: this.fmt(Math.max(0, Math.round((net - received) * 100) / 100)), style: 'tableFooter', alignment: 'right' }],
             );
         }
 
@@ -266,7 +265,7 @@ export class InvoiceService {
                             [tcell(`NET TOTAL (${currency})`, { bold: true, colSpan: 4 }), {}, {}, {}, tcell(this.fmt(Math.max(0, Number(invoice.amount || 0) - Number(invoice.discount))), { bold: true, alignment: 'right' })],
                         ] : []),
                         [tcell(wordsText, { bold: true, colSpan: 5 }), {}, {}, {}, {}],
-                        [tcell(`${(invoice.paymentTerms || '').toUpperCase()} AMOUNT CLAIM (${currency}):`.trim(), { bold: true, colSpan: 4 }), {}, {}, {}, tcell(this.fmt(invoice.claimAmount ?? invoice.amount ?? 0), { bold: true, alignment: 'right' })],
+                        [tcell(`${(invoice.claimTerm || invoice.paymentTerms || '').toUpperCase()} AMOUNT CLAIM (${currency}):`.trim(), { bold: true, colSpan: 4 }), {}, {}, {}, tcell(this.fmt(invoice.claimAmount ?? invoice.amount ?? 0), { bold: true, alignment: 'right' })],
                     ]
                 }
             },

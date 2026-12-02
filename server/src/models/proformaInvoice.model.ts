@@ -43,6 +43,7 @@ const proformaInvoiceSchema = new Schema({
         totalCost: { type: Number, default: 0 },
         totalPrice: { type: Number, default: 0 },
     },
+    claimTerm: { type: String, default: '', trim: true },
     expectedAmount: { type: Number, default: 0, min: 0 },
     expectedDate: { type: Date },
     status: { type: String, enum: PI_STATUSES, default: 'Pending' },

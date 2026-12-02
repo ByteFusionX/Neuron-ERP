@@ -117,6 +117,7 @@ export class PiFormDrawerComponent implements OnInit, OnChanges {
     additionalCost: [{ value: 0, disabled: true }],
     totalCost: [{ value: 0, disabled: true }],
     totalPrice: [{ value: 0, disabled: true }],
+    claimTerm: [''],
     expectedAmount: [0, [Validators.required, Validators.min(0)]],
     expectedDate: ['', [Validators.required]],
   });
@@ -147,6 +148,16 @@ export class PiFormDrawerComponent implements OnInit, OnChanges {
       if (this.patching || !id) return;
       const job = this.jobs().find((j) => j._id === id);
       if (job) this.applyJob(job);
+    });
+    // "50% Advance" / "50 % advance" → expected amount = 50% of total price.
+    this.f['claimTerm'].valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((term: string) => {
+      if (this.patching) return;
+      const match = /(\d+(?:\.\d+)?)\s*%/.exec(term || '');
+      if (!match) return;
+      const pct = Math.min(Number(match[1]), 100); // anything over 100% claims the full value
+      if (pct <= 0) return;
+      const total = Number(this.form.getRawValue().totalPrice) || 0;
+      this.f['expectedAmount'].setValue(round2((total * pct) / 100));
     });
   }
 
@@ -201,7 +212,7 @@ export class PiFormDrawerComponent implements OnInit, OnChanges {
   private reset(): void {
     this.patching = true;
     try {
-      this.form.reset({ piNo: '', job: null, clientName: '', attention: '', paymentTerms: '', shipTo: '', lpoNo: '', subject: '', itemsCost: 0, itemsPrice: 0, supplierDiscount: 0, customerDiscount: 0, additionalCost: 0, totalCost: 0, totalPrice: 0, expectedAmount: 0, expectedDate: '' });
+      this.form.reset({ piNo: '', job: null, clientName: '', attention: '', paymentTerms: '', shipTo: '', lpoNo: '', subject: '', itemsCost: 0, itemsPrice: 0, supplierDiscount: 0, customerDiscount: 0, additionalCost: 0, totalCost: 0, totalPrice: 0, claimTerm: '', expectedAmount: 0, expectedDate: '' });
       this.items.clear();
       this.currency.set(DEFAULT_CURRENCY);
       this.customerId = undefined;
@@ -248,12 +259,13 @@ export class PiFormDrawerComponent implements OnInit, OnChanges {
     try {
       this.form.patchValue({ clientName: d.client.name, attention: d.attention, paymentTerms: d.paymentTerms, shipTo: d.shipTo, lpoNo: d.lpoNo, subject: d.subject });
       const summary = piSummaryFromJob(job);
-      this.form.patchValue({ ...summary, expectedAmount: summary.totalPrice });
+      this.form.patchValue({ ...summary, claimTerm: d.paymentTerms || '', expectedAmount: summary.totalPrice });
       this.items.clear();
       d.items.forEach((item) => this.addItem(item));
     } finally {
       this.patching = false;
     }
+    this.f['claimTerm'].updateValueAndValidity(); // apply "NN%" from the deal's terms, if any
     this.form.markAsDirty();
   }
 
@@ -270,7 +282,7 @@ export class PiFormDrawerComponent implements OnInit, OnChanges {
       });
       this.f['job'].disable({ emitEvent: false });
       const summary = pi.summary ?? { itemsCost: 0, itemsPrice: pi.amount, supplierDiscount: 0, customerDiscount: 0, additionalCost: 0, totalCost: 0, totalPrice: pi.amount };
-      this.form.patchValue({ ...summary, expectedAmount: pi.expectedAmount ?? summary.totalPrice, expectedDate: pi.expectedDate ? String(pi.expectedDate).slice(0, 10) : '' });
+      this.form.patchValue({ ...summary, claimTerm: pi.claimTerm || pi.paymentTerms || '', expectedAmount: pi.expectedAmount ?? summary.totalPrice, expectedDate: pi.expectedDate ? String(pi.expectedDate).slice(0, 10) : '' });
       pi.items.forEach((item) => this.addItem(item));
     } finally {
       this.patching = false;
@@ -296,6 +308,7 @@ export class PiFormDrawerComponent implements OnInit, OnChanges {
       currency: this.currency(),
       quoteCompany: this.quoteCompany,
       summary: Object.fromEntries(SUMMARY_KEYS.map((k) => [k, Number(v[k]) || 0])) as unknown as ProformaSummary,
+      claimTerm: (v.claimTerm || '').trim(),
       expectedAmount: Number(v.expectedAmount) || 0,
       expectedDate: v.expectedDate,
       items: v.items.map((i: any) => ({ itemCode: i.itemCode, partNo: i.partNo, description: i.description, quantity: Number(i.quantity), unitPrice: Number(i.unitPrice) })),

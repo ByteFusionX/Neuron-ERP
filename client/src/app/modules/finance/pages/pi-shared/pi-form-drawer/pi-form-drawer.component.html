@@ -50,6 +50,9 @@
         </app-sf-section>
 
         <app-sf-section title="Payment details" description="Amount and date the payment is expected as per the payment terms" columns="3">
+            <app-sf-field label="Payment Term" [control]="f['claimTerm']">
+                <app-sf-input formControlName="claimTerm" placeholder="e.g. 50% Advance"></app-sf-input>
+            </app-sf-field>
             <app-sf-field label="Expected Amount" [control]="f['expectedAmount']">
                 <app-sf-number formControlName="expectedAmount" [stepper]="false" [decimals]="2" [min]="0" [suffix]="currency()"></app-sf-number>
             </app-sf-field>
