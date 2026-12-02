@@ -63,6 +63,7 @@ const PRIVILEGE_MODULES: PrivilegeModule[] = [
   ]},
   { key: 'quotation', label: 'Quotations', flags: [
     { path: 'quotation.create', label: 'Create quotations' },
+    { path: 'quotation.showCreateButton', label: 'Show Create Quote button' },
   ]},
   { key: 'dealSheet', label: 'Deal Sheet', flags: [
     { path: 'dealSheet.approve', label: 'Approve deal sheets' },

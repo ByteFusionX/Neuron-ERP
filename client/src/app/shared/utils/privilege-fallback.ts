@@ -58,3 +58,21 @@ export function canDoDealSheet(employee: any, action: 'approve' | 'reject' | 're
   const extra = employee?.extraPrivileges?.dealSheet;
   return extra === true || extra?.[action] === true;
 }
+
+/** Whether this employee may create quotations (mirrors server requirePrivilege): superadmin/admin, role flag, or individual grant (until it expires). */
+export function canCreateQuotation(employee: any): boolean {
+  if (/^(superadmin|admin)$/i.test(String(employee?.category?.role ?? ''))) return true;
+  if (employee?.category?.privileges?.quotation?.create === true) return true;
+  const expiresAt = employee?.extraPrivilegesExpiresAt;
+  if (expiresAt && new Date(expiresAt).getTime() <= Date.now()) return false;
+  return employee?.extraPrivileges?.quotation?.create === true;
+}
+
+/** Whether the Create Quote button shows on the quotation list. Display only: does not grant or block creating. */
+export function canSeeCreateQuoteButton(employee: any): boolean {
+  if (/^superadmin$/i.test(String(employee?.category?.role ?? ''))) return true;
+  if (employee?.category?.privileges?.quotation?.showCreateButton === true) return true;
+  const expiresAt = employee?.extraPrivilegesExpiresAt;
+  if (expiresAt && new Date(expiresAt).getTime() <= Date.now()) return false;
+  return employee?.extraPrivileges?.quotation?.showCreateButton === true;
+}

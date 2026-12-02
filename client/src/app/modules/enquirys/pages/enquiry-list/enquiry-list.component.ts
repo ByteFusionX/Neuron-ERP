@@ -1,3 +1,4 @@
+import { canCreateQuotation } from 'src/app/shared/utils/privilege-fallback';
 import { ALLOWED_UPLOAD_TYPES } from 'src/app/shared/constants/upload-types';
 import { AfterViewInit, Component, OnDestroy, OnInit, ViewChild, effect, inject } from '@angular/core';
 import { ConfirmDialogService } from 'src/app/shared/components/confirm-dialog';
@@ -151,6 +152,7 @@ export class EnquiryListComponent implements OnInit, AfterViewInit, OnDestroy {
   canSeeEstimationsPrivilege = false;
   editDenied = false;
   reassignDenied = false;
+  canCreateQuote = false;
 
   status: { name: string; label: string }[] = [
     { name: 'New', label: 'New' },
@@ -287,6 +289,7 @@ export class EnquiryListComponent implements OnInit, AfterViewInit, OnDestroy {
         this.isSuperAdmin = isSuperAdmin;
         this.editDenied = !isSuperAdmin && employee?.category.privileges?.enquiry?.edit === false;
         this.reassignDenied = !isSuperAdmin && employee?.category.privileges?.enquiry?.reassign === false;
+        this.canCreateQuote = canCreateQuotation(employee);
         const enquiryPrivileges = employee?.category.privileges?.enquiry;
         // Estimations are for people who work the enquiry: create, edit or send to presale.
         this.canSeeEstimationsPrivilege = isSuperAdmin || enquiryPrivileges?.create === true || enquiryPrivileges?.edit !== false || enquiryPrivileges?.reassign !== false;
@@ -430,7 +433,7 @@ export class EnquiryListComponent implements OnInit, AfterViewInit, OnDestroy {
       { id: 'presaleHistory', label: 'Presale Progress', icon: 'clock', hidden: (row) => (!row.preSale?.presalePerson && row.status !== 'Sent to Presales') || !!row.preSale?.estimations },
       { id: 'sendToPresale', label: 'Send to Presale', icon: 'send', quick: true, hidden: (row) => !['new', 'in review'].includes(String(row.status || '').toLowerCase()) || this.reassignDenied },
       { id: 'resendToPresale', label: 'Resend to Presale', icon: 'refresh', quick: true, hidden: (row) => !this.canResendToPresale(row) || this.reassignDenied },
-      { id: 'convertToQuote', label: 'Convert to Quote', icon: 'check', quick: true, hidden: (row) => !this.hasConvertibleStatus(row) || !this.isCreator(row) },
+      { id: 'convertToQuote', label: 'Convert to Quote', icon: 'check', quick: true, hidden: (row) => !this.canCreateQuote || !this.hasConvertibleStatus(row) || !this.isCreator(row) },
       { id: 'markLost', label: 'Mark Lost', icon: 'close', quick: true, variant: 'danger', hidden: (row) => ['Lost', 'Quoted', 'lost', 'quoted'].includes(row.status) || !this.isCreator(row) },
     ];
     // A lost enquiry is closed: no actions on the row, hover or menu, except reopening it or an admin deleting it.

@@ -272,6 +272,8 @@ export interface Privileges {
   quotation: {
     viewReport: string;
     create: boolean;
+    /** Only shows the Create Quote button on the quotation list; restricts nothing. */
+    showCreateButton?: boolean;
     edit?: boolean;
     statusUpdate?: boolean;
     lpo?: boolean;

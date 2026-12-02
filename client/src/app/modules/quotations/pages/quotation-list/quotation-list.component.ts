@@ -1,3 +1,4 @@
+import { canSeeCreateQuoteButton } from 'src/app/shared/utils/privilege-fallback';
 import { ALLOWED_UPLOAD_TYPES } from 'src/app/shared/constants/upload-types';
 import { QuoteNoteModalComponent, QuoteNoteModalResult } from '../quote-notes/quote-note-modal.component';
 import { QuoteNotesPanelComponent } from '../quote-notes/quote-notes-panel.component';
@@ -135,6 +136,20 @@ export class QuotationListComponent implements AfterViewInit {
       { label: 'Total LPO', value: fmt(byCur) },
       { label: 'Total Discount', value: fmt(discByCur) },
     ];
+  }
+
+  /** Deal sheet selling price (selected lines, less customer discounts and the deal discount), same as the deal sheet list. */
+  dealValue(r: Quotatation): number {
+    let total = 0;
+    (r.dealData?.updatedItems ?? []).forEach((item) => {
+      (item.itemDetails ?? []).forEach((d) => {
+        if (d.dealSelected) total += (d.unitSellingPrice ?? 0) * (d.quantity ?? 0);
+      });
+    });
+    (r.dealData?.additionalCosts ?? []).forEach((cost) => {
+      if (cost.type === 'Customer Discount') total -= cost.value;
+    });
+    return total - (Number(r.dealData?.totalDiscount) || 0);
   }
 
   quoteDiscount(r: Quotatation): number {
@@ -1419,7 +1434,7 @@ export class QuotationListComponent implements AfterViewInit {
 
   checkPermission() {
     this._employeeService.employeeData$.subscribe((data) => {
-      this.createQuotation = data?.category.privileges.quotation.create;
+      this.createQuotation = canSeeCreateQuoteButton(data);
       this.isSuperAdmin = /^superadmin$/i.test(String(data?.category.role ?? ''));
       if (data?._id && !this.views.some((view) => view.id === 'mine')) {
         this.views = [
@@ -1581,22 +1596,52 @@ export class QuotationListComponent implements AfterViewInit {
         fields: [
           { type: 'field', label: 'Subject', value: row.subject, noHover: true },
           { type: 'field', label: 'Amount', value: this.formatAmount(row), numeric: true, noHover: true },
+          { type: 'field', label: 'Total Cost', value: `${this.numberFormat.transform(this.overviewCost(row))} ${row.currency}`, numeric: true, noHover: true },
+          { type: 'field', label: 'Discount', value: this.overviewDiscount(row) ? `${this.numberFormat.transform(this.overviewDiscount(row))} ${row.currency}` : '—', numeric: true, noHover: true },
           { type: 'field', label: 'Lost Reason', value: row.lostReason || '—', noHover: true, visible: row.status === 'Lost' },
           { type: 'field', label: 'Customer PO', value: row.customerAcceptance?.customerPoNumber || '—', noHover: true, visible: !!row.customerAcceptance },
           { type: 'field', label: 'Accepted By', value: row.customerAcceptance?.acceptedByName || '—', noHover: true, visible: !!row.customerAcceptance },
         ],
       },
       {
-        title: 'Handover',
+        title: 'Deal Sheet',
         columns: '2',
         fields: [
           { type: 'field', label: 'Current step', value: handover.stage, tone: handover.tone, noHover: true },
-          { type: 'field', label: 'Next action', value: handover.next, noHover: true },
           { type: 'field', label: 'LPO status', value: row.lpoFiles?.length ? `${row.lpoFiles.length} file(s) uploaded` : 'Not uploaded', noHover: true },
           { type: 'field', label: 'Deal sheet', value: row.dealData?.dealId || 'Not created', noHover: true },
+          { type: 'field', label: 'Deal sheet price', value: row.dealData ? `${this.numberFormat.transform(this.dealValue(row))} ${row.currency}` : '—', numeric: true, noHover: true },
+          { type: 'field', label: 'Total cost', value: row.dealData ? `${this.numberFormat.transform(this.dealCosts(row).total)} ${row.currency}` : '—', numeric: true, noHover: true },
+          { type: 'field', label: 'Additional cost', value: row.dealData ? `${this.numberFormat.transform(this.dealCosts(row).additional)} ${row.currency}` : '—', numeric: true, noHover: true },
+          { type: 'field', label: 'Supplier discount', value: row.dealData ? `${this.numberFormat.transform(this.dealCosts(row).supplierDiscount)} ${row.currency}` : '—', numeric: true, noHover: true },
         ],
       },
     ];
+  }
+
+  /** Quote cost: unit cost × quantity over the first option's lines. */
+  private overviewCost(r: Quotatation): number {
+    return (r.optionalItems?.[0]?.items ?? []).reduce(
+      (sum: number, item: any) => sum + (item.itemDetails ?? []).reduce((s: number, d: any) => s + (Number(d.unitCost) || 0) * (Number(d.quantity) || 0), 0),
+      0,
+    );
+  }
+
+  private overviewDiscount(r: Quotatation): number {
+    return Number(r.optionalItems?.[0]?.totalDiscount) || 0;
+  }
+
+  /** Deal sheet cost breakdown: net total cost (same as the deal sheet list), additional costs, supplier discounts. */
+  private dealCosts(r: Quotatation): { total: number; additional: number; supplierDiscount: number } {
+    const d: any = r.dealData;
+    let additional = 0, supplierDiscount = 0;
+    for (const c of d?.additionalCosts ?? []) {
+      const v = Number(c.value) || 0;
+      if (c.type === 'Supplier Discount') supplierDiscount += v;
+      else if (c.type !== 'Customer Discount') additional += v;
+    }
+    const total = Number(dealSheetPriceDetails(d?.updatedItems, d?.additionalCosts, d?.totalDiscount).totalCost) || 0;
+    return { total, additional, supplierDiscount };
   }
 
   private fullName(person?: { firstName?: string; lastName?: string } | string): string {

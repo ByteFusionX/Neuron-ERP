@@ -197,6 +197,7 @@ export class RoleFormDrawerComponent implements OnChanges {
       scopes: [scope('quotation.viewReport')],
       flags: [
         { path: 'quotation.create', label: 'Create quotations' },
+        { path: 'quotation.showCreateButton', label: 'Show Create Quote button' },
         { path: 'quotation.edit', label: 'Edit quotations' },
         { path: 'quotation.statusUpdate', label: 'Update quotation status' },
         { path: 'quotation.lpo', label: 'Upload / remove LPO' },
