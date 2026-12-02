@@ -41,3 +41,39 @@ export const toTimelineEntries = (entries: AuditLogEntry[] | null | undefined): 
     tone: ACTION_TONES[entry.action] ?? 'neutral',
     changes: entry.changes?.map((c) => ({ label: c.label, from: c.from ?? '—', to: c.to ?? '—' })),
   }));
+
+const QUOTE_EDIT_LABELS: Record<string, string> = {
+  Created: 'Quotation created', Updated: 'Quotation edited', StatusChanged: 'Status changed', QuoteSent: 'Quote sent',
+  FollowUpUpdated: 'Follow-up updated', CustomerAccepted: 'Customer accepted', CustomerRejected: 'Customer rejected',
+  CustomerNoResponse: 'No response', OptionalItemsDecided: 'Optional items decided',
+  DealApproved: 'Deal approved', DealRejected: 'Deal rejected', DealRevoked: 'Approval revoked',
+};
+
+/**
+ * Full quotation + deal sheet history: the quote's own edit log (editHistory) merged with the
+ * audit log, newest first. Deal approve/reject/revoke are in both, so the audit copies are dropped.
+ */
+export function quoteHistoryTimeline(editHistory: any[] | null | undefined, audit: AuditLogEntry[] | null | undefined): DetailTimelineEntry[] {
+  const stamped: { at: number; entry: DetailTimelineEntry }[] = [];
+  for (const e of editHistory || []) {
+    const who = [e.editedBy?.firstName, e.editedBy?.lastName].filter(Boolean).join(' ');
+    const at = e.editedAt ? new Date(e.editedAt) : null;
+    const label = QUOTE_EDIT_LABELS[e.action] || 'Updated';
+    const move = e.fromStatus || e.toStatus ? ` (${e.fromStatus || '—'} → ${e.toStatus || '—'})` : '';
+    stamped.push({
+      at: at?.getTime() || 0,
+      entry: {
+        text: `${label}${move}${e.reason ? ` — ${e.reason}` : ''}`,
+        meta: [who, at ? formatAuditDate(at.toISOString()) : ''].filter(Boolean).join(' · '),
+        tone: e.action === 'DealRejected' || e.action === 'CustomerRejected' ? 'bad'
+          : e.action === 'DealApproved' || e.action === 'CustomerAccepted' || e.action === 'Created' ? 'good'
+          : e.action === 'DealRevoked' ? 'warn' : 'info',
+        changes: (e.changes || []).map((c: any) => ({ label: String(c.field ?? c.label ?? ''), from: String(c.oldValue ?? c.from ?? '—'), to: String(c.newValue ?? c.to ?? '—') })),
+      },
+    });
+  }
+  (audit || [])
+    .filter((r) => !['deal-approved', 'deal-rejected', 'deal-revoked'].includes(r.action))
+    .forEach((r) => stamped.push({ at: Date.parse(r.at) || 0, entry: toTimelineEntries([r])[0] }));
+  return stamped.sort((a, b) => b.at - a.at).map((s) => s.entry);
+}

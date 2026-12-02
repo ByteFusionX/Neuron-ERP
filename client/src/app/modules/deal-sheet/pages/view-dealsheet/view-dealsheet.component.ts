@@ -22,7 +22,7 @@ import { EmployeeService } from 'src/app/core/services/employee/employee.service
 import { NotificationService } from 'src/app/core/services/notification.service';
 import { EnquiryService } from 'src/app/core/services/enquiry/enquiry.service';
 import { HttpEventType } from '@angular/common/http';
-import { switchMap, take } from 'rxjs';
+import { catchError, forkJoin, of, switchMap, take } from 'rxjs';
 import saveAs from 'file-saver';
 import { ToastrService } from 'ngx-toastr';
 import { dealSheetPrivileges, canDoDealSheet } from 'src/app/shared/utils/privilege-fallback';
@@ -63,7 +63,7 @@ import { DetailTableComponent } from 'src/app/shared/components/detail-panel/det
 import { DetailDocumentsComponent } from 'src/app/shared/components/detail-panel/detail-documents.component';
 import { DetailTimelineComponent } from 'src/app/shared/components/detail-panel/detail-timeline.component';
 import { AuditLogService } from 'src/app/core/services/audit-log.service';
-import { toTimelineEntries } from 'src/app/shared/utils/audit-timeline.util';
+import { quoteHistoryTimeline } from 'src/app/shared/utils/audit-timeline.util';
 import {
   DetailDocument,
   DetailFootRow,
@@ -162,8 +162,12 @@ export class ViewDealsheetComponent implements OnInit {
     const id = this.data?.quoteData?._id;
     if (this.historyLoaded || !id || !this.canSeeHistory) return;
     this.historyLoaded = true;
-    this._auditLog.getHistory('quotation', id).subscribe({
-      next: (entries) => (this.historyEntries = toTimelineEntries(entries)),
+    // Same document as the quotation, so the deal's history starts with the quote's own edit log.
+    forkJoin({
+      quote: this._quoteService.getQuotationById(id).pipe(catchError(() => of(null))),
+      audit: this._auditLog.getHistory('quotation', id),
+    }).subscribe({
+      next: ({ quote, audit }) => (this.historyEntries = quoteHistoryTimeline((quote as any)?.editHistory, audit)),
       error: () => (this.historyLoaded = false),
     });
   }

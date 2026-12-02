@@ -14,7 +14,7 @@ import { HttpEventType } from '@angular/common/http';
 import { inject } from '@angular/core';
 import saveAs from 'file-saver';
 import { ToastrService } from 'ngx-toastr';
-import { BehaviorSubject, Observable, Subscription, map, take, catchError, of, filter, switchMap } from 'rxjs';
+import { BehaviorSubject, Observable, Subscription, map, take, catchError, of, filter, switchMap, forkJoin } from 'rxjs';
 
 import { QuotationService } from 'src/app/core/services/quotation/quotation.service';
 import { EmployeeService } from 'src/app/core/services/employee/employee.service';
@@ -56,7 +56,7 @@ import {
   DetailComment,
 } from 'src/app/shared/components/detail-panel/detail-panel.model';
 import { AuditLogService } from 'src/app/core/services/audit-log.service';
-import { toTimelineEntries } from 'src/app/shared/utils/audit-timeline.util';
+import { quoteHistoryTimeline } from 'src/app/shared/utils/audit-timeline.util';
 import { ConfirmDialogService } from 'src/app/shared/components/confirm-dialog';
 import { DealDecisionService, DEAL_STATUSES, canDecideDeal, describeDealWaiting } from '../../services/deal-decision.service';
 import { canDoDealSheet, dealSheetPrivileges } from 'src/app/shared/utils/privilege-fallback';
@@ -988,8 +988,12 @@ export class DealSheetListComponent implements OnInit, AfterViewInit, OnDestroy 
     if (!subject) {
       subject = new BehaviorSubject<DetailTimelineEntry[]>([]);
       this.historyCache.set(id, subject);
-      this.auditLog.getHistory('quotation', id).subscribe({
-        next: (entries) => subject!.next(toTimelineEntries(entries)),
+      // Same document as the quotation, so include the quote's own edit log too.
+      forkJoin({
+        quote: this._quoteService.getQuotationById(id).pipe(catchError(() => of(null))),
+        audit: this.auditLog.getHistory('quotation', id),
+      }).subscribe({
+        next: ({ quote, audit }) => subject!.next(quoteHistoryTimeline((quote as any)?.editHistory, audit)),
         error: () => this.historyCache.delete(id),
       });
     }
