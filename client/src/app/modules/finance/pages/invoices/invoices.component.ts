@@ -60,6 +60,12 @@ const PI_STATUS_TONES: Record<string, DetailTone> = {
   Pending: 'warn', Sent: 'info', Accepted: 'active', Received: 'good', Completed: 'good', Rejected: 'bad',
 };
 
+/** At-a-glance "is the document raised yet" pills for the Proforma / Invoice columns. */
+const DOC_STATE_CLASSES: Record<string, string> = {
+  Created: JOB_STATUS_CLASSES[allocateStatus.Completed],
+  'Not created': 'bg-gray-50 text-gray-500 ring-gray-200 border-gray-200 dark:bg-gray-800/40 dark:text-gray-400 dark:ring-gray-700 dark:border-gray-700',
+};
+
 const PI_STATUS_CLASSES: Record<string, string> = {
   Pending: JOB_STATUS_CLASSES[allocateStatus.Pending],
   Sent: JOB_STATUS_CLASSES[allocateStatus.WorkInProgress],
@@ -150,17 +156,21 @@ export class InvoicesComponent implements OnInit, OnDestroy {
     { key: 'jobRef', label: 'Job Id', locked: true },
     { key: 'customer', label: 'Customer' },
     { key: 'salesPerson', label: 'Sales Person', valueGetter: (r) => fullName(r.salesPersonDetails?.[0]) || '-' },
-    { key: 'details', label: 'Subject' },
     { key: 'amount', label: 'LPO Value (QAR)', type: 'currency', currencyCode: 'QAR', align: 'right' },
+    { key: 'paymentTerm', label: 'Payment Term', maxWidth: '180px' },
+    { key: 'expectedAmount', label: 'Expected Amount', type: 'currency', align: 'right' },
     { key: 'status', label: 'Job Status', type: 'badge', badgeClasses: { ...JOB_STATUS_CLASSES, 'In Progress': JOB_STATUS_CLASSES[allocateStatus.WorkInProgress] } },
     { key: 'piNo', label: 'PI Id' },
     { key: 'piStatus', label: 'PI Status', type: 'badge', badgeClasses: PI_STATUS_CLASSES },
+    { key: 'proformaState', label: 'Proforma', type: 'badge', badgeClasses: DOC_STATE_CLASSES },
+    { key: 'invoiceState', label: 'Invoice', type: 'badge', badgeClasses: DOC_STATE_CLASSES },
   ]; }
 
   private jobToAllRow(j: any): any {
     return { ...j, kind: 'Job', date: j.updatedDate || j.createdDate, reference: j.jobId, jobRef: j.jobId,
       customer: j.clientDetails?.companyName || '-', details: j.quotation?.subject || '-',
       amount: j.lpoValue ?? 0, status: j.allocateStatus === allocateStatus.WorkInProgress ? 'In Progress' : j.allocateStatus,
+      paymentTerm: piDefaultsFromJob(j).paymentTerms || '-',
       piNo: j.proforma?.piNo || '-', piStatus: j.proforma?.status || '' };
   }
 
@@ -287,6 +297,7 @@ export class InvoicesComponent implements OnInit, OnDestroy {
           { type: 'field', label: 'Items price', value: formatMoney(pi.summary?.itemsPrice ?? pi.amount, cur) },
           { type: 'field', label: 'Customer discount', value: formatMoney(pi.summary?.customerDiscount || 0, cur) },
           { type: 'field', label: 'Total price', value: formatMoney(this.netTotal(pi), cur), tone: 'active' },
+          { type: 'field', label: 'Payment term', value: pi.claimTerm || '-' },
           { type: 'field', label: 'Expected amount', value: formatMoney(pi.expectedAmount || 0, cur) },
           { type: 'field', label: 'Expected date', value: pi.expectedDate ? new Date(pi.expectedDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '-' },
         ],
@@ -539,7 +550,7 @@ export class InvoicesComponent implements OnInit, OnDestroy {
     this.loadSub = this.fetchPage(this.page, this.pageSize).subscribe({
       next: ({ data, pis, invoiced }) => {
         this.invoicedPis = invoiced;
-        this.rows = this.toRows(data, pis);
+        this.rows = this.toRows(data, pis, invoiced);
         this.total = data?.total ?? 0;
         this.setCount(this.viewId, this.total);
         this.isLoading = false;
@@ -553,16 +564,18 @@ export class InvoicesComponent implements OnInit, OnDestroy {
 
   /** Export: every page of the current tab and search, same role scope and PI columns as the list. */
   exportFetch = (page: number, row: number) =>
-    this.fetchPage(page, row).pipe(map(({ data, pis }) => ({ rows: this.toRows(data, pis), total: data?.total ?? 0 })));
+    this.fetchPage(page, row).pipe(map(({ data, pis, invoiced }) => ({ rows: this.toRows(data, pis, invoiced), total: data?.total ?? 0 })));
 
-  private toRows(data: JobTable, pis: ProformaInvoice[]): any[] {
+  private toRows(data: JobTable, pis: ProformaInvoice[], invoiced: Map<string, string>): any[] {
     const latest = new Map<string, ProformaInvoice>();
     // The API returns newest first, so the first one seen per job is the latest.
     pis.forEach((pi) => { const key = String((pi as any).job?._id ?? pi.job); if (!latest.has(key)) latest.set(key, pi); });
     return data?.job ? data.job.map((j: any) => {
       const proforma = latest.get(String(j._id)) ?? null;
       // PI Id / PI Status come from the attached proforma, so set them after it is known.
-      return { ...this.jobToAllRow(j), proforma, piNo: proforma?.piNo || '-', piStatus: proforma?.status || '' };
+      return { ...this.jobToAllRow(j), proforma, expectedAmount: proforma?.expectedAmount ?? null, piNo: proforma?.piNo || '-', piStatus: proforma?.status || '',
+        proformaState: proforma ? 'Created' : 'Not created',
+        invoiceState: proforma && invoiced.has(String(proforma._id)) ? 'Created' : 'Not created' };
     }) : [];
   }
 
@@ -608,7 +621,7 @@ export class InvoicesComponent implements OnInit, OnDestroy {
       next: (res) => {
         const inv = res?.data ?? res;
         const customer = inv?.customer && typeof inv.customer === 'object' && inv.customer.companyName ? inv.customer : { ...(typeof inv?.customer === 'object' ? inv.customer : {}), companyName: pi.client?.name };
-        const invoice = { ...inv, customer, date: inv?.createdAt || inv?.date, shipTo: inv?.shipTo || pi.shipTo, paymentTerms: inv?.paymentTerms || pi.paymentTerms, jobId: inv?.jobId?.jobId ? inv.jobId : { jobId: pi.jobId }, currency: inv?.currency || pi.currency || DEFAULT_CURRENCY, lpoRef: inv?.lpoRef || pi.lpoNo, subject: inv?.subject || pi.subject, attention: inv?.attention || pi.attention || '', showAttention: true };
+        const invoice = { ...inv, customer, date: inv?.createdAt || inv?.date, shipTo: inv?.shipTo || pi.shipTo, paymentTerms: inv?.paymentTerms || pi.paymentTerms, claimTerm: pi.claimTerm || '', jobId: inv?.jobId?.jobId ? inv.jobId : { jobId: pi.jobId }, currency: inv?.currency || pi.currency || DEFAULT_CURRENCY, lpoRef: inv?.lpoRef || pi.lpoNo, subject: inv?.subject || pi.subject, attention: inv?.attention || pi.attention || '', showAttention: true };
         this.invoiceService.generateInvoicePDF(invoice, download)
           .then((pdf) => download
             ? pdf.download(`${String(invoice.invoiceNo || pi.piNo).replace(/\//g, '-')}.pdf`)
