@@ -17,7 +17,10 @@ export interface DashboardPreferences {
 
 export interface SalesPeriodKpis {
   enquiries: number;
+  enquiriesQuoted: number;
   quotesCreated: number;
+  /** Quotes created in the period for enquiries raised before it. */
+  quotesCreatedOlder?: number;
   quotesCreatedValue: number;
   quotesSent: number;
   quotesSentValue: number;
@@ -138,6 +141,6 @@ export interface SalesDashboard {
   margin: SalesMargin;
   lostReasons: { reason: string; count: number; value: number; competitors: string[] }[];
   aging: { label: string; count: number; value: number }[];
-  dealSizes: { label: string; won: number; lost: number; wonValue: number; winRate: number | null }[];
+  dealSizes: { label: string; quotes: number; won: number; lost: number; wonValue: number; winRate: number | null }[];
   sources: { label: string; enquiries: number; quoted: number; won: number }[];
 }

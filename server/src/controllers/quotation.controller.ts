@@ -3652,6 +3652,17 @@ const FUNNEL_STAGES: { key: string; label: string; statuses: string[] }[] = [
 const DEAL_STATUSES = ['pending', 'approved', 'rejected'];
 
 /** Quoted value of a quote's primary option, discount applied. Tolerates quotes with no items. */
+/** Deal sheet selling price: selected lines, less customer discounts and the deal discount (same as the deal sheet list). */
+const dealLpoValue = (quote: any): number => {
+    const deal = quote?.dealData;
+    let total = 0;
+    (deal?.updatedItems || []).forEach((item: any) => (item?.itemDetails || []).forEach((d: any) => {
+        if (d?.dealSelected) total += (Number(d.unitSellingPrice) || 0) * (Number(d.quantity) || 0);
+    }));
+    (deal?.additionalCosts || []).forEach((c: any) => { if (c?.type === 'Customer Discount') total -= Number(c.value) || 0; });
+    return total - (Number(deal?.totalDiscount) || 0);
+};
+
 const quoteGrossValue = (quote: any): number => {
     const option = quote?.optionalItems?.[0];
     if (!option?.items?.length) return 0;
@@ -3718,7 +3729,7 @@ export const getReportDetails = async (req: Request, res: Response, next: NextFu
         const filters = { $and: [matchFilters, accessFilter, { isDeleted: { $ne: true } }] }
 
         const quotations = await Quotation.find(filters)
-            .select('quoteId date closingDate status currency optionalItems editHistory client createdBy department departments dealData.status')
+            .select('quoteId date closingDate status currency optionalItems editHistory client createdBy department departments dealData.status dealData.updatedItems dealData.additionalCosts dealData.totalDiscount')
             .populate('client', 'companyName')
             .populate('createdBy', 'firstName lastName')
             .populate('department', 'departmentName')
@@ -3762,6 +3773,11 @@ export const getReportDetails = async (req: Request, res: Response, next: NextFu
         const openRows = enriched.filter((r: any) => r.open);
         const closedCount = wonRows.length + lostRows.length;
         const totalValue = sum(enriched);
+        const dealRows = enriched.filter((r: any) => r.quote.dealData?.updatedItems?.length);
+        const lpoValue = dealRows.reduce((t: number, r: any) => {
+            const v = dealLpoValue(r.quote);
+            return t + (r.quote.currency === 'USD' ? v * (Number(usdRate) || 0) : v);
+        }, 0);
 
         // Averaged only over quotes whose outcome was actually logged, so an unlogged
         // legacy quote lowers confidence rather than skewing the number to zero.
@@ -3778,10 +3794,11 @@ export const getReportDetails = async (req: Request, res: Response, next: NextFu
             lostValue: sum(lostRows),
             lostCount: lostRows.length,
             closedCount,
-            winRate: closedCount ? (wonRows.length / closedCount) * 100 : 0,
+            winRate: enriched.length ? (wonRows.length / enriched.length) * 100 : 0,
             openValue: sum(openRows),
             openCount: openRows.length,
-            avgQuoteValue: enriched.length ? totalValue / enriched.length : 0,
+            lpoValue,
+            lpoCount: dealRows.length,
             avgDaysToClose: closedDurations.length
                 ? closedDurations.reduce((a: number, b: number) => a + b, 0) / closedDurations.length
                 : null,

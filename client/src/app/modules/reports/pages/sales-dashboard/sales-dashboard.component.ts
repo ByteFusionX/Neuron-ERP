@@ -444,11 +444,9 @@ export class SalesDashboardComponent implements OnInit, OnDestroy {
     return `${n} ${n === 1 ? one : many}`;
   }
 
-  /** Funnel value only where it adds something over the row above. */
+  /** Funnel value from "Sent to customer" onwards (enquiry/quoted rows carry no meaningful value). */
   funnelValueShown(i: number): boolean {
-    const f = this.data?.funnel;
-    if (!f || i < 2) return false;
-    return i === 2 || f[i].count !== f[i - 1].count || f[i].value !== f[i - 1].value;
+    return !!this.data?.funnel && i >= 2;
   }
 
   get peopleEmpty(): boolean {
@@ -589,10 +587,42 @@ export class SalesDashboardComponent implements OnInit, OnDestroy {
   }
 
   /** Won revenue card: open the approved deals it is made of, for the same period, person and customer. */
+  /** Dashboard filters in the shape the module report pages read from the URL. */
+  private reportParams(person?: string, customer?: string, withDates = true): Record<string, string | string[] | null> {
+    return {
+      fromDate: withDates ? this.from || null : null,
+      toDate: withDates ? this.to || null : null,
+      salesPerson: person || this.salesPerson || null,
+      customer: customer || this.customer || null,
+    };
+  }
+
+  /** Won revenue: the Deal Sheet report, approved deals, with the dashboard's filters. */
   openWonDeals(person?: string, customer?: string): void {
-    this._router.navigate(['/deal-sheet/approved'], {
-      queryParams: { wonFrom: this.from || null, wonTo: this.to || null, person: person || this.salesPerson || null, customer: customer || this.customer || null },
-    });
+    this._router.navigate(['/deal-sheet/report'], { queryParams: { ...this.reportParams(person, customer), status: 'approved' } });
+  }
+
+  /** KPI card click: open the module report behind the number, carrying every dashboard filter. */
+  openKpi(key: string): void {
+    switch (key) {
+      case 'enq':
+        this._router.navigate(['/enquiry/report'], { queryParams: this.reportParams() });
+        break;
+      case 'sent':
+      case 'tat':
+        this._router.navigate(['/quotations/report'], { queryParams: this.reportParams() });
+        break;
+      case 'pipe':
+        // Pipeline is a snapshot of today, so no period.
+        this._router.navigate(['/quotations/report'], {
+          queryParams: { ...this.reportParams(undefined, undefined, false), quoteStatus: ['Quote Submitted', 'Under negotiation', 'Under review'] },
+        });
+        break;
+      case 'rate':
+      case 'avg':
+        this.openWonDeals();
+        break;
+    }
   }
 
   trackKey(_: number, x: { key?: string; id?: string; label?: string }) {
@@ -620,8 +650,8 @@ export class SalesDashboardComponent implements OnInit, OnDestroy {
     };
 
     this.kpis = [
-      { key: 'enq', label: 'New enquiries', value: String(c.enquiries), icon: 'heroInboxArrowDown', delta: this.delta(c.enquiries, p.enquiries), sub: `${p.enquiries} last period`, hint: 'Enquiries created in the period. Shows whether demand is rising or falling.' },
-      { key: 'sent', label: 'Quotes created', value: String(c.quotesCreated), sub: `${this.money(c.quotesCreatedValue)} ${this.currency}`, icon: 'heroPaperAirplane', delta: this.delta(c.quotesCreated, p.quotesCreated), hint: 'Quotes created in the period, and what they were worth. The win rate is measured against this number.' },
+      { key: 'enq', label: 'New enquiries', value: String(c.enquiries), icon: 'heroInboxArrowDown', delta: this.delta(c.enquiries, p.enquiries), sub: `${c.enquiriesQuoted ?? 0} quoted (${c.enquiries ? Math.round(((c.enquiriesQuoted ?? 0) / c.enquiries) * 100) : 0}%) · ${p.enquiries} last period`, hint: 'Enquiries created in the period, and how many of them have at least one quotation.' },
+      { key: 'sent', label: 'Quotes created', value: String(c.quotesCreated), sub: `${this.money(c.quotesCreatedValue)} ${this.currency} · ${c.quotesCreatedOlder ?? 0} from earlier enquiries`, icon: 'heroPaperAirplane', delta: this.delta(c.quotesCreated, p.quotesCreated), hint: 'Quotes created in the period, and what they were worth. Also shows how many were for enquiries raised before the period. The win rate is measured against this number.' },
       { key: 'rate', label: 'Win rate', value: this.pct(c.winRate), sub: `${c.won} won ÷ ${c.quotesCreated} quotes created`, icon: 'heroCheckBadge', delta: this.pointDelta(c.winRate, p.winRate), hint: 'Quotes won (approved deal sheets) in the period ÷ quotes created in the period.' },
       { key: 'pipe', label: 'Open pipeline', value: this.money(d.kpis.pipeline.value), unit: this.currency, sub: `${this.plural(d.kpis.pipeline.count, 'quote')} with customers`, icon: 'heroCircleStack', delta: null, hint: 'Sent quotes still waiting for a customer decision, right now.' },
       { key: 'avg', label: 'Average deal', value: this.money(c.avgDeal), unit: c.avgDeal == null ? '' : this.currency, sub: `Last period ${this.money(p.avgDeal)}`, icon: 'heroScale', delta: this.delta(c.avgDeal, p.avgDeal), hint: 'Won value ÷ number of wins in the period.' },

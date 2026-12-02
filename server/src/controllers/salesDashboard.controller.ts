@@ -317,6 +317,7 @@ export const getSalesDashboard = async (req: Request, res: Response, next: NextF
                 won,
                 w: won ? dealMoney(q, usdToQar) : { gross: 0, discount: 0, value: 0, cost: 0, lines: [] as { name: string; sell: number; cost: number }[] },
                 lost: q.status === quoteStatus.Lost ? lostAt(q) : null,
+                enqDate: enqDate ?? null,
                 turnaround: sent && enqDate && sent >= enqDate ? days(enqDate, sent) : null,
             };
         });
@@ -331,7 +332,10 @@ export const getSalesDashboard = async (req: Request, res: Response, next: NextF
 
         // ---- KPIs ------------------------------------------------------------------------------
         const periodKpis = (f: Date, t: Date) => {
-            const enq = E.filter((e) => inRange(e.created, f, t)).length;
+            const enqList = E.filter((e) => inRange(e.created, f, t));
+            const enq = enqList.length;
+            const quotedEnqIds = new Set(Q.map((q) => q.enq).filter(Boolean));
+            const enqQuoted = enqList.filter((e) => quotedEnqIds.has(e.id)).length;
             const created = Q.filter((q) => inRange(q.created, f, t));
             const sentQ = Q.filter((q) => inRange(q.sent, f, t));
             const won = Q.filter((q) => inRange(q.won, f, t));
@@ -340,7 +344,9 @@ export const getSalesDashboard = async (req: Request, res: Response, next: NextF
             const decided = won.length + lost.length;
             return {
                 enquiries: enq,
+                enquiriesQuoted: enqQuoted,
                 quotesCreated: created.length,
+                quotesCreatedOlder: created.filter((q) => q.enqDate && q.enqDate < f).length,
                 quotesCreatedValue: created.reduce((s, q) => s + q.value, 0),
                 quotesSent: sentQ.length,
                 quotesSentValue: sentQ.reduce((s, q) => s + q.value, 0),
@@ -365,22 +371,36 @@ export const getSalesDashboard = async (req: Request, res: Response, next: NextF
         const cohort = E.filter((e) => inRange(e.created, from, to));
         const quotesByEnq = new Map<string, typeof Q>();
         Q.forEach((q) => { if (q.enq) { if (!quotesByEnq.has(q.enq)) quotesByEnq.set(q.enq, []); quotesByEnq.get(q.enq)!.push(q); } });
-        const reached = (test: (e: typeof E[number], qs: typeof Q) => boolean) => {
-            let count = 0; let value = 0;
-            cohort.forEach((e) => {
-                const qs = quotesByEnq.get(e.id) ?? [];
-                if (test(e, qs)) { count++; value += qs.length ? Math.max(...qs.map((q) => q.value)) : 0; }
-            });
-            return { count, value };
-        };
-        const funnel = [
-            { key: 'enquiries', label: 'Enquiries', ...reached(() => true) },
-            { key: 'presale', label: 'Presale / RFQ', ...reached((e, qs) => !!e.raw.preSale?.presalePerson || qs.length > 0) },
-            { key: 'quoted', label: 'Quoted', ...reached((_e, qs) => qs.length > 0) },
-            { key: 'sent', label: 'Sent to customer', ...reached((_e, qs) => qs.some((q) => !!q.sent)) },
-            { key: 'deal', label: 'Deal sheet', ...reached((_e, qs) => qs.some((q) => !!q.raw.dealData?.dealId && q.raw.dealData.status !== 'rejected')) },
-            { key: 'won', label: 'Won (deal approved)', ...reached((_e, qs) => qs.some((q) => q.raw.dealData?.status === 'approved')) },
+        // Each enquiry is placed at the furthest stage any of its quotes reached; reaching a stage
+        // implies every earlier one, so the counts can only shrink step by step. A stage's value is
+        // the best quote that got that far (an enquiry is counted once, not once per revision).
+        const STAGES = [
+            { key: 'enquiries', label: 'Enquiries' },
+            { key: 'quoted', label: 'Quoted' },
+            { key: 'sent', label: 'Sent to customer' },
+            { key: 'quoteWon', label: 'Quote won' },
+            { key: 'deal', label: 'Deal sheet' },
+            { key: 'won', label: 'Won (deal approved)' },
         ];
+        const quoteLevel = (q: typeof Q[number]) => {
+            const deal = q.raw.dealData;
+            if (deal?.status === 'approved') return 5;
+            if (deal?.dealId && deal.status !== 'rejected') return 4;
+            if (q.won) return 3;
+            if (q.sent || q.lost) return 2;
+            return 1;
+        };
+        const funnel = STAGES.map((s) => ({ ...s, count: 0, value: 0 }));
+        cohort.forEach((e) => {
+            const qs = quotesByEnq.get(e.id) ?? [];
+            const levels = qs.map(quoteLevel);
+            const top = qs.length ? Math.max(...levels) : 0;
+            for (let i = 0; i <= top; i++) {
+                const atStage = qs.filter((_q, k) => levels[k] >= Math.max(i, 1));
+                funnel[i].count++;
+                funnel[i].value += atStage.length ? Math.max(...atStage.map((q) => q.value)) : 0;
+            }
+        });
 
         // ---- Needs attention (a live snapshot, not limited by the period) ---------------------
         const item = (q: typeof Q[number], date: Date | null, note?: string) => ({
@@ -502,7 +522,7 @@ export const getSalesDashboard = async (req: Request, res: Response, next: NextF
             .filter((p) => p.id && (p.enquiries || p.quotes || p.won || p.lost || p.pipelineCount || quoteScope !== 'all'))
             .map(({ tat, gross, ...p }) => ({
                 ...p,
-                winRate: p.won + p.lost ? round((p.won / (p.won + p.lost)) * 100, 1) : null,
+                winRate: p.quotes ? round((p.won / p.quotes) * 100, 1) : null,
                 turnaround: avg(tat),
                 discountPct: gross > 0 ? round((p.discount / gross) * 100, 1) : null,
             }))
@@ -526,7 +546,7 @@ export const getSalesDashboard = async (req: Request, res: Response, next: NextF
         const wonTotal = allCustomers.reduce((s, c) => s + c.wonValue, 0);
         const share = (v: number) => (wonTotal > 0 ? round((v / wonTotal) * 100, 1) : null);
         const customerRows = allCustomers
-            .map((c) => ({ ...c, winRate: c.won + c.lost ? round((c.won / (c.won + c.lost)) * 100, 1) : null, share: share(c.wonValue) }))
+            .map((c) => ({ ...c, winRate: c.quotes ? round((c.won / c.quotes) * 100, 1) : null, share: share(c.wonValue) }))
             .slice(0, 20);
         // How much of won revenue rides on a few customers. Risk when one customer is 30%+ or the top five 70%+.
         const top1 = share(allCustomers[0]?.wonValue ?? 0);
@@ -609,8 +629,9 @@ export const getSalesDashboard = async (req: Request, res: Response, next: NextF
         const sizeBands = [
             { label: '< 10K', max: 10_000 }, { label: '10K–50K', max: 50_000 }, { label: '50K–250K', max: 250_000 },
             { label: '250K–1M', max: 1_000_000 }, { label: '1M+', max: Infinity },
-        ].map((b) => ({ ...b, won: 0, lost: 0, wonValue: 0 }));
+        ].map((b) => ({ ...b, quotes: 0, won: 0, lost: 0, wonValue: 0 }));
         Q.forEach((q) => {
+            if (inRange(q.created, from, to)) sizeBands.find((b) => q.value < b.max)!.quotes++;
             const isWon = inRange(q.won, from, to);
             const isLost = inRange(q.lost, from, to);
             if (!isWon && !isLost) return;
@@ -618,7 +639,7 @@ export const getSalesDashboard = async (req: Request, res: Response, next: NextF
             const band = sizeBands.find((b) => size < b.max)!;
             if (isWon) { band.won++; band.wonValue += q.w.value; } else band.lost++;
         });
-        const dealSizes = sizeBands.map(({ label, won, lost, wonValue }) => ({ label, won, lost, wonValue, winRate: won + lost ? round((won / (won + lost)) * 100, 1) : null }));
+        const dealSizes = sizeBands.map(({ label, quotes, won, lost, wonValue }) => ({ label, quotes, won, lost, wonValue, winRate: quotes ? round((won / quotes) * 100, 1) : null }));
 
         // ---- Enquiry source mix ------------------------------------------------------------
         const sourceMap = new Map<string, { label: string; enquiries: number; quoted: number; won: number }>();

@@ -276,13 +276,13 @@ export class QuotationReportComponent implements OnInit, OnDestroy {
   }
 
   /** Change of a KPI against the previous period; win rate is in percentage points. */
-  delta(key: 'totalValue' | 'wonValue' | 'winRate' | 'avgQuoteValue'): KpiDelta | null {
+  delta(key: 'totalValue' | 'wonValue' | 'winRate' | 'lpoValue'): KpiDelta | null {
     const now = this.report?.kpi;
     const before = this.previousKpi;
     if (!now || !before) return null;
     const diff = now[key] - before[key];
     if (key === 'winRate') {
-      if (!before.closedCount && !now.closedCount) return null;
+      if (!before.totalCount && !now.totalCount) return null;
       const pts = Math.round(diff * 10) / 10;
       return { text: `${pts > 0 ? '+' : ''}${pts} pts`, tone: pts > 0 ? 'up' : pts < 0 ? 'down' : 'flat' };
     }
@@ -552,6 +552,13 @@ export class QuotationReportComponent implements OnInit, OnDestroy {
     });
   }
 
+  /** The Deal LPO Value card opens the list narrowed to approved deal sheets. */
+  openDealList(): void {
+    this._router.navigate(['/quotations'], {
+      queryParams: { ...this.listQueryParams, dealStatus: 'approved', dealStatusNot: null },
+    });
+  }
+
   readonly openStatuses = ['Draft', 'Work In Progress', 'Ready for submission', 'Quote Submitted', 'Under review', 'Under negotiation'];
 
   // --- Attention ----------------------------------------------------------------------------
@@ -604,9 +611,7 @@ export class QuotationReportComponent implements OnInit, OnDestroy {
           ['Win rate', pct(k.winRate)],
           ['Open pipeline value', `${money(k.openValue)} ${currency}`],
           ['Open quotations', k.openCount],
-          ['Average quote value', `${money(k.avgQuoteValue)} ${currency}`],
-          ['Average days to close', k.avgDaysToClose == null ? 'n/a' : k.avgDaysToClose.toFixed(1)],
-        ] as [string, unknown][]).map(([metric, value]) => ({ metric, value })),
+          ['Deal LPO value', `${money(k.lpoValue)} ${currency} (${k.lpoCount} deal${k.lpoCount === 1 ? '' : 's'})`],        ] as [string, unknown][]).map(([metric, value]) => ({ metric, value })),
       },
       {
         name: 'Funnel',

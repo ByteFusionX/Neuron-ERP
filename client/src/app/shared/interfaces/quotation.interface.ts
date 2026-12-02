@@ -451,7 +451,9 @@ export interface ReportKpi {
     winRate: number;
     openValue: number;
     openCount: number;
-    avgQuoteValue: number;
+    /** Deal sheet LPO value summed over the report's quotes that have a deal. */
+    lpoValue: number;
+    lpoCount: number;
     /** Null when no quotation has a logged outcome to measure. */
     avgDaysToClose: number | null;
 }

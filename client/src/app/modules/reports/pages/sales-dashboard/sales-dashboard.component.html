@@ -111,7 +111,7 @@
           <p class="sd-hero-foot">Compared period: {{ hero.prev }} · monthly trend</p>
         </article>
 
-        <article *ngFor="let k of visibleKpis; trackBy: trackKey" class="sd-kpi" [title]="k.hint">
+        <article *ngFor="let k of visibleKpis; trackBy: trackKey" class="sd-kpi cursor-pointer" role="link" tabindex="0" [title]="k.hint" (click)="openKpi(k.key)" (keydown.enter)="openKpi(k.key)">
           <div class="flex items-center justify-between">
             <span class="sd-kpi-label">{{ k.label }}</span>
             <span class="sd-kpi-icon"><ng-icon [name]="k.icon" class="h-4 w-4"></ng-icon></span>
@@ -311,7 +311,7 @@
                 <span class="pipe" [style.width.%]="(c.pipeline / customersMax) * 100"></span>
               </span>
               <span class="sd-cust-val">{{ money(c.wonValue + c.pipeline) }}<small *ngIf="c.share" title="Share of won revenue">{{ pct(c.share) }} of won</small><small *ngIf="c.won" class="underline cursor-pointer" title="View these deals" (click)="$event.stopPropagation(); openWonDeals(undefined, c.id)">{{ c.won }} won</small></span>
-              <span class="sd-pill" [ngClass]="winTone(c.winRate)" title="Win rate: {{ c.won }} won · {{ c.lost }} lost">{{ pct(c.winRate) }}</span>            </button>
+              <span class="sd-pill" [ngClass]="winTone(c.winRate)" title="Total quotes {{ c.quotes }} · Won {{ c.won }}">{{ pct(c.winRate) }}</span>            </button>
             <p *ngIf="!data.customers.length" class="sd-empty">No customer activity in this period.</p>
           </div>
         </article>
@@ -407,7 +407,7 @@
               </div>
               <span class="sd-size-rate">{{ pct(s.winRate) }}</span>
               <span class="sd-size-label">{{ s.label }}</span>
-              <span class="sd-size-meta">{{ s.won }}W · {{ s.lost }}L</span>
+              <span class="sd-size-meta" title="Total quotes {{ s.quotes }} · Won {{ s.won }} · Lost {{ s.lost }}">{{ s.quotes }}Q · {{ s.won }}W</span>
             </div>
           </div>
         </article>
