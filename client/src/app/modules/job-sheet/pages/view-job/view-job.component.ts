@@ -514,11 +514,11 @@ export class ViewJobComponent implements OnInit {
 
   /** Same rules as the job list's row actions. */
   get canChangeStatus(): boolean {
-    return !!this.job && this.canUpdateJobStatus && this.job.status !== JobStatus.completed;
+    return !!this.job && this.canUpdateJobStatus && this.job.status !== JobStatus.completed && !this.job.preRevokeStatus;
   }
 
   get canAllocate(): boolean {
-    return !!this.job && this.canAllocateJobs && this.job.status !== JobStatus.completed && !this.job.allocateType && (this.job.allocateStatus === allocateStatus.Pending || this.job.allocateStatus === allocateStatus.OnHold);
+    return !!this.job && this.canAllocateJobs && !this.job.preRevokeStatus && this.job.status !== JobStatus.completed && !this.job.allocateType && (this.job.allocateStatus === allocateStatus.Pending || this.job.allocateStatus === allocateStatus.OnHold);
   }
 
   /** Only users with the allocate/reallocate privilege can hold; not an already held, paid, completed or lost job. */

@@ -38,6 +38,8 @@ export interface getJob {
     createdDate: string;
     updatedDate?: string;
     holdReason?: string;
+    /** Set while a deal revoke holds the job; the job is view-only then. */
+    preRevokeStatus?: string;
     holdType?: 'advance-payment' | 'other';
     lostReason?: string;
     clientDetails?: any;

@@ -715,7 +715,7 @@ export class JobListComponent {
 
   /** Pending jobs aren't allocated yet and Lost ones are closed, so only the stages in between take a manual status. Once a purchase request exists, operations take over. */
   canChangeStatus(row: getJob): boolean {
-    return this.canUpdateJobStatus && row.status !== JobStatus.completed;
+    return this.canUpdateJobStatus && row.status !== JobStatus.completed && !row.preRevokeStatus;
   }
 
   /** Only users with the allocate/reallocate privilege can hold; not an already held, paid, completed or lost job. */
@@ -797,7 +797,7 @@ export class JobListComponent {
 
   /** A job with allocate history (allocateType is set on first allocation) is reallocated, never allocated again. */
   canAllocate(row: getJob): boolean {
-    return this.canAllocateJobs && row.status !== JobStatus.completed && !row.allocateType && (row.allocateStatus === allocateStatus.Pending || row.allocateStatus === allocateStatus.OnHold);
+    return this.canAllocateJobs && !row.preRevokeStatus && row.status !== JobStatus.completed && !row.allocateType && (row.allocateStatus === allocateStatus.Pending || row.allocateStatus === allocateStatus.OnHold);
   }
 
   /** Losing a job is the other way out of Pending, so it shares the allocate permission. */
@@ -853,7 +853,7 @@ export class JobListComponent {
   canTransfer(row: getJob): boolean {
     // Only a job that has been allocated before can be reallocated (a new job gets Allocate instead); completed jobs get neither.
     // The server says why when a purchase request has locked it.
-    return this.canTransferProcurementPerson && row.status !== JobStatus.completed && !!row.allocateType &&
+    return this.canTransferProcurementPerson && !row.preRevokeStatus && row.status !== JobStatus.completed && !!row.allocateType &&
       (row.allocateStatus === allocateStatus.Pending || row.allocateStatus === allocateStatus.OpenToWork || row.allocateStatus === allocateStatus.WorkInProgress || row.allocateStatus === allocateStatus.OnHold);
   }
 

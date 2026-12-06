@@ -1,5 +1,5 @@
 import { NextFunction, Request, Response } from "express";
-import jobModel, { allocateType } from "../models/job.model"
+import jobModel, { allocateStatus, allocateType, isRevokeHeld, REVOKE_HOLD_MESSAGE } from "../models/job.model"
 import employeeModel from "../models/employee.model";
 import { issueDocNo } from "../services/docNumber.service";
 import technicalModel from "../models/technical.model";
@@ -17,6 +17,12 @@ import { createNotificationWithPrivileges } from "./notification.controller";
 import { buildGridFilterMatch, buildGridSort, GridFieldMap } from "../common/utils/grid-query";
 import { getCustomerCommercialGuard } from "../common/customer-commercial-guards";
 import { logAudit } from "../services/audit.service";
+
+/** True when the job behind a project is on hold from a deal revoke; project status changes are locked then. */
+const isJobRevokeHeld = async (jobId: any): Promise<boolean> => {
+   if (!jobId) return false;
+   return isRevokeHeld(await jobModel.findById(jobId).select('preRevokeStatus').lean());
+};
 
 export const getProjectAndAMCJobs = async (req: Request, res: Response, next: NextFunction) => {
    try {
@@ -199,6 +205,10 @@ export const assignEngineer = async (req: Request, res: Response, next: NextFunc
          });
       }
 
+      if (await isJobRevokeHeld(jobId)) {
+         return res.status(409).json({ success: false, message: REVOKE_HOLD_MESSAGE });
+      }
+
       // Check if job is already assigned
       const existingAssignment = await technicalModel.findOne({ jobId: jobId });
       if (existingAssignment) {
@@ -222,6 +232,13 @@ export const assignEngineer = async (req: Request, res: Response, next: NextFunc
          createdAt: new Date(),
          updatedAt: new Date()
       });
+
+      // Assigning an engineer starts work on the job (same as raising a PR), so its deal can no longer be revoked.
+      // A job a user put On Hold stays there until they resume it.
+      await jobModel.updateOne(
+         { _id: jobId, allocateStatus: { $in: [allocateStatus.Pending, allocateStatus.OpenToWork] } },
+         { $set: { allocateStatus: allocateStatus.WorkInProgress, updatedDate: new Date() } }
+      );
 
       // Populate the response with engineer and customer details
       const populatedProject = await technicalModel.findById(technicalProject._id)
@@ -2221,6 +2238,12 @@ export const updateMaterialRequest = async (req: any, res: Response, next: NextF
          }
       }
 
+      // Check the hold before uploading, so a blocked request leaves no orphan files in AWS.
+      const heldTech = await technicalModel.findById(id).select('jobId').lean();
+      if (heldTech && await isJobRevokeHeld((heldTech as any).jobId)) {
+         return res.status(409).json({ success: false, message: REVOKE_HOLD_MESSAGE });
+      }
+
       let attachmentFiles = [];
       if (req.files?.attachments) {
          const files = Array.isArray(req.files.attachments) ? req.files.attachments : [req.files.attachments];
@@ -3024,7 +3047,8 @@ export const getPendingMaterialRequestProjects = async (req: Request, res: Respo
                _id: 1,
                jobId: {
                   _id: '$jobId._id',
-                  jobId: '$jobId.jobId'
+                  jobId: '$jobId.jobId',
+                  preRevokeStatus: '$jobId.preRevokeStatus'
                },
                customer: {
                   _id: '$customer._id',
@@ -3842,6 +3866,11 @@ export const startProject = async (req: Request, res: Response, next: NextFuncti
          return res.status(400).json({ success: false, message: "Invalid project ID" });
       }
 
+      const pending = await technicalModel.findById(id).select('jobId').lean();
+      if (await isJobRevokeHeld(pending?.jobId)) {
+         return res.status(409).json({ success: false, message: REVOKE_HOLD_MESSAGE });
+      }
+
       // Atomic Pending -> Approved so a double click cannot create two projects.
       const assignment = await technicalModel.findOneAndUpdate(
          { _id: id, status: 'Pending', assignedTo: employee._id },
@@ -4060,6 +4089,9 @@ export const updateAssignmentStatus = async (req: Request, res: Response, next: 
       if (!assignment) {
          return res.status(404).json({ success: false, message: "Project not found" });
       }
+      if (await isJobRevokeHeld(assignment.jobId)) {
+         return res.status(409).json({ success: false, message: REVOKE_HOLD_MESSAGE });
+      }
       const isEngineer = assignment.assignedTo?.toString() === employee._id.toString();
       const canManage = employee.category?.privileges?.technical?.canViewOpenToWorkAndAssign === true;
       if (!isEngineer && !canManage) {
@@ -4156,9 +4188,13 @@ export const updateWorkProjectStatus = async (req: Request, res: Response, next:
          return res.status(400).json({ success: false, message: "Remarks are required when marking a project as lost" });
       }
 
-      const existing = await projectModel.findById(id).select('assignedTo status');
+      const existing = await projectModel.findById(id).select('assignedTo status technical');
       if (!existing) {
          return res.status(404).json({ success: false, message: "Project not found" });
+      }
+      const parent = await technicalModel.findById(existing.technical).select('jobId').lean();
+      if (await isJobRevokeHeld(parent?.jobId)) {
+         return res.status(409).json({ success: false, message: REVOKE_HOLD_MESSAGE });
       }
       const isEngineer = existing.assignedTo.toString() === employee._id.toString();
       const canManage = employee.category?.privileges?.technical?.canViewOpenToWorkAndAssign === true;

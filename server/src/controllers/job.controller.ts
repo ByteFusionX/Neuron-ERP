@@ -1,5 +1,5 @@
 import { NextFunction, Request, Response } from "express"
-import jobModel, { allocateStatus, allocateType, jobStatus } from "../models/job.model"
+import jobModel, { allocateStatus, allocateType, jobStatus, isRevokeHeld, REVOKE_HOLD_MESSAGE } from "../models/job.model"
 import Employee from '../models/employee.model';
 import { buildGridFilterMatch, buildGridSort, GridFieldMap } from "../common/utils/grid-query";
 import { newTrash } from '../controllers/trash.controller';
@@ -354,7 +354,7 @@ export const jobList = async (req: Request, res: Response, next: NextFunction) =
                 { $skip: skipNum },
                 { $limit: row },
                 { $project: {
-                    _id: 1, jobId: 1, status: 1, allocateStatus: 1, lpoValue: 1, createdDate: 1, updatedDate: 1,
+                    _id: 1, jobId: 1, status: 1, allocateStatus: 1, preRevokeStatus: 1, holdReason: 1, lpoValue: 1, createdDate: 1, updatedDate: 1,
                     'clientDetails._id': 1, 'clientDetails.companyName': 1,
                     'salesPersonDetails._id': 1, 'salesPersonDetails.firstName': 1, 'salesPersonDetails.lastName': 1,
                     'departmentDetails._id': 1, 'departmentDetails.departmentName': 1,
@@ -531,6 +531,7 @@ export const updateJobStatus = async (req: Request, res: Response, next: NextFun
 
         const job = await jobModel.findOne({ _id: jobId, isDeleted: { $ne: true } });
         if (!job) return res.status(404).json({ success: false, message: 'Job not found' });
+        if (isRevokeHeld(job)) return res.status(409).json({ success: false, message: REVOKE_HOLD_MESSAGE });
         if (job.status === jobStatus.Completed) {
             return res.status(409).json({ success: false, message: `Status can't be changed while the job is ${job.status}` });
         }
@@ -641,6 +642,7 @@ export const deleteJob = async (req: Request, res: Response, next: NextFunction)
                 message: 'Job not found or already deleted'
             });
         }
+        if (isRevokeHeld(job)) return res.status(409).json({ success: false, message: REVOKE_HOLD_MESSAGE });
 
         // Purchase work hangs off the job; deleting it would orphan those records.
         const linkedPurchase = await PurchaseRequest.findOne({ jobId: job._id, isDeleted: false }).select('_id').lean();
@@ -1051,6 +1053,9 @@ export const updateAllocateType = async (req: Request, res: Response, next: Next
 
         // Allocation moves a job forward (Pending -> Open To Work); it must never pull a started or finished job back.
         // A job on hold can be allocated too: the scope is recorded and the hold stays until it is lifted.
+        if (isRevokeHeld(currentJob)) {
+            return res.status(409).json({ success: false, message: REVOKE_HOLD_MESSAGE });
+        }
         const wasOnHold = currentJob.allocateStatus === allocateStatus.OnHold;
         if (!wasOnHold && currentJob.allocateStatus !== allocateStatus.Pending && currentJob.allocateStatus !== allocateStatus.OpenToWork) {
             return res.status(409).json({
@@ -1127,6 +1132,7 @@ export const markJobDuplicate = async (req: Request, res: Response, next: NextFu
         if (!reason) return res.status(400).json({ success: false, message: 'A reason is required to mark a job duplicate' });
         const job = await jobModel.findOne({ _id: jobId, isDeleted: { $ne: true } });
         if (!job) return res.status(404).json({ success: false, message: 'Job not found' });
+        if (isRevokeHeld(job)) return res.status(409).json({ success: false, message: REVOKE_HOLD_MESSAGE });
         if (job.isDuplicate) return res.status(409).json({ success: false, message: 'Job is already marked duplicate' });
 
         const actor = await getEmployeeData(req.user);
@@ -1156,6 +1162,7 @@ export const markJobLost = async (req: Request, res: Response, next: NextFunctio
         }
         const job = await jobModel.findOne({ _id: id, isDeleted: { $ne: true } });
         if (!job) return res.status(404).json({ success: false, message: 'Job not found' });
+        if (isRevokeHeld(job)) return res.status(409).json({ success: false, message: REVOKE_HOLD_MESSAGE });
         if (job.allocateStatus === allocateStatus.Lost) {
             return res.status(409).json({ success: false, message: 'Job is already marked lost' });
         }
@@ -1287,6 +1294,9 @@ export const transferProcurementPerson = async (req: Request, res: Response, nex
         }
         if (existingJob.isDeleted) {
             return res.status(404).json({ success: false, message: 'Job not found' });
+        }
+        if (isRevokeHeld(existingJob)) {
+            return res.status(409).json({ success: false, message: REVOKE_HOLD_MESSAGE });
         }
         // Saving the first PR moves the job to Work In Progress; the PR status below decides if reassignment is still allowed.
         if (![allocateStatus.Pending, allocateStatus.OpenToWork, allocateStatus.WorkInProgress, allocateStatus.OnHold].includes(existingJob.allocateStatus as allocateStatus)) {

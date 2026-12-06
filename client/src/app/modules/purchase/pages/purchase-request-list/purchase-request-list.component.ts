@@ -384,7 +384,7 @@ export class PurchaseRequestListComponent {
 
   /** A New request is an allocated job with no PR yet; its buyer creates the PR from it. */
   canCreateFromJob(r: any): boolean {
-    return r.status === 'New' && !this.hasItems(r) && !!this.jobIdOf(r) && (this.activeViewId === 'new' || this.isMine(r) || this.isSuperAdmin);
+    return r.status === 'New' && !r.revokeHeld && !this.hasItems(r) && !!this.jobIdOf(r) && (this.activeViewId === 'new' || this.isMine(r) || this.isSuperAdmin);
   }
 
   // Each action shows only where it applies, so a row never lists buttons it cannot use.

@@ -405,16 +405,19 @@ export class TechnicalProjectComponent implements OnInit, OnDestroy {
     const workRow = () => this.activeViewId !== 'newProject' && this.activeViewId !== 'materials';
     const mayUpdate = (r: any) => workRow() && (r.assignedTo?._id === this.userId || this.canAssign);
     const current = (r: any) => r.projectStatus || r.status;
+    // A job on hold from a deal revoke is view-only: no assigning or status changes until the deal is re-approved.
+    const held = (r: any) => !!(this.activeViewId === 'newProject' ? r?.preRevokeStatus : r?.jobId?.preRevokeStatus);
+    const mayChange = (r: any) => mayUpdate(r) && !held(r);
     this.rowActions = [
-      { id: 'assignEngineer', label: 'Assign to Engineer', icon: 'user', quick: true, panel: true, hidden: only('newProject') },
+      { id: 'assignEngineer', label: 'Assign to Engineer', icon: 'user', quick: true, panel: true, hidden: (r) => only('newProject')() || held(r) },
       { id: 'viewJob', label: 'View Job', icon: 'eye', hidden: (r) => !this.jobDbId(r) },
-      { id: 'startProject', label: 'Start Project', icon: 'check', quick: true, hidden: (r) => !mayUpdate(r) || current(r) !== ProjectStatus.Pending },
-      { id: 'completeProject', label: 'Complete Project', icon: 'check', quick: true, hidden: (r) => !mayUpdate(r) || current(r) !== 'In Progress' },
-      { id: 'rejectProject', label: 'Reject', icon: 'close', variant: 'danger', hidden: (r) => !mayUpdate(r) || ![ProjectStatus.Pending as string, 'In Progress'].includes(current(r)) },
-      { id: 'materialRequest', label: 'Material Request', icon: 'upload', quick: true, hidden: (r) => this.activeViewId === 'newProject' || r.status === ProjectStatus.Completed },
-      { id: 'editProject', label: 'Edit Project', icon: 'pencil', quick: true, panel: true, hidden: (r) => assignmentView() || r.status !== ProjectStatus.Pending || !this.canAssign },
-      { id: 'transferEngineer', label: 'Reassign to Engineer', icon: 'users', quick: true, hidden: (r) => this.activeViewId === 'newProject' || this.activeViewId === 'materials' || !this.canTransfer || !r.assignedTo },
-      { id: 'deleteProject', label: 'Delete Project', icon: 'trash', variant: 'danger', divider: true, hidden: (r) => assignmentView() || r.status !== ProjectStatus.Pending || !this.canAssign },
+      { id: 'startProject', label: 'Start Project', icon: 'check', quick: true, hidden: (r) => !mayChange(r) || current(r) !== ProjectStatus.Pending },
+      { id: 'completeProject', label: 'Complete Project', icon: 'check', quick: true, hidden: (r) => !mayChange(r) || current(r) !== 'In Progress' },
+      { id: 'rejectProject', label: 'Reject', icon: 'close', variant: 'danger', hidden: (r) => !mayChange(r) || ![ProjectStatus.Pending as string, 'In Progress'].includes(current(r)) },
+      { id: 'materialRequest', label: 'Material Request', icon: 'upload', quick: true, hidden: (r) => this.activeViewId === 'newProject' || r.status === ProjectStatus.Completed || held(r) },
+      { id: 'editProject', label: 'Edit Project', icon: 'pencil', quick: true, panel: true, hidden: (r) => assignmentView() || r.status !== ProjectStatus.Pending || !this.canAssign || held(r) },
+      { id: 'transferEngineer', label: 'Reassign to Engineer', icon: 'users', quick: true, hidden: (r) => this.activeViewId === 'newProject' || this.activeViewId === 'materials' || !this.canTransfer || !r.assignedTo || held(r) },
+      { id: 'deleteProject', label: 'Delete Project', icon: 'trash', variant: 'danger', divider: true, hidden: (r) => assignmentView() || r.status !== ProjectStatus.Pending || !this.canAssign || held(r) },
       { id: 'viewMr', label: 'View MR', icon: 'eye', quick: true, panel: true, hidden: only('materials') },
     ];
   }

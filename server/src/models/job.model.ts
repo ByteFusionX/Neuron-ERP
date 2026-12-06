@@ -28,10 +28,14 @@ interface Job extends Document {
     duplicateReason?: string;
     duplicateAt?: Date;
     duplicateBy?: Types.ObjectId;
-    // Set when a deal revoke puts the job on hold: where the job was, so a rejected re-submission can put it back.
+    // Set when a deal revoke puts the job on hold: where the job was, so a re-approval can put it back.
     preRevokeStatus?: string;
     preRevokeAllocateStatus?: string;
 }
+
+/** A job put on hold by a deal revoke is view-only until the deal is re-approved. */
+export const REVOKE_HOLD_MESSAGE = 'Job is on hold — deal revoked. Actions are locked until the deal is re-approved.';
+export const isRevokeHeld = (job: { preRevokeStatus?: string } | null | undefined): boolean => !!job?.preRevokeStatus;
 
 export enum jobStatus {
     WorkInProgress = 'Work In Progress',

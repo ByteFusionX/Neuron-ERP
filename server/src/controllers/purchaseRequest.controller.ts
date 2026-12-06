@@ -2,7 +2,7 @@ import { cancelInBlock, completeInBlock, followUpActor, followUpViewFilter, read
 import { NextFunction, Request, Response } from "express";
 import { PurchaseRequestStatus } from "../models/purchaseRequest.model";
 import PurchaseRequest from '../models/purchaseRequest.model'
-import jobModel, { allocateStatus } from "../models/job.model";
+import jobModel, { allocateStatus, isRevokeHeld, REVOKE_HOLD_MESSAGE } from "../models/job.model";
 import supplierModel from "../models/supplier.model";
 import Quotation from "../models/quotation.model";
 import { buildGridFilterMatch, GridFieldMap } from "../common/utils/grid-query";
@@ -285,6 +285,9 @@ const getNewTabJobs = async (employeeId: any, isSuperAdmin: boolean, searchText:
             _id: job._id,
             // Job Sheet list columns, so the New tab reads like the job list it comes from.
             jobStatus: job.status,
+            // Held by a deal revoke: the row stays visible but no PR can be created from it.
+            revokeHeld: !!job.preRevokeStatus,
+            holdReason: job.preRevokeStatus ? job.holdReason : undefined,
             description: job.quoteId?.subject,
             lpoValue: lpoValueOf(job.quoteId),
             salesPerson: fullName(job.quoteId?.createdBy),
@@ -398,6 +401,9 @@ export const createPurchaseRequest =async (req: Request, res: Response, next: Ne
                     message: "Job not found",
                     status: 404
                 });
+            }
+            if (isRevokeHeld(job)) {
+                return res.status(409).json({ success: false, message: REVOKE_HOLD_MESSAGE, status: 409 });
             }
         }
 
@@ -3663,7 +3669,9 @@ export const getConvertibleJobs = async (req: Request, res: Response, next: Next
             {
                 $match: {
                     // Any job without a purchase request can get one, whatever its job or allocation status.
-                    isDeleted: { $ne: true }
+                    isDeleted: { $ne: true },
+                    // A job held by a deal revoke is view-only, so no PR can be created for it.
+                    preRevokeStatus: { $exists: false }
                 }
             },
             {
