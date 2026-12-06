@@ -61,7 +61,7 @@ import { getEnquiry } from 'src/app/shared/interfaces/enquiry.interface';
 import { RevisionHistoryModalComponent, RevisionHistoryModalData } from 'src/app/shared/components/revision-history-modal/revision-history-modal.component';
 
 import { AuditLogEntry, AuditLogService } from 'src/app/core/services/audit-log.service';
-import { formatAuditDate, toTimelineEntries } from 'src/app/shared/utils/audit-timeline.util';
+import { formatAuditDate, readableEditChanges, toTimelineEntries } from 'src/app/shared/utils/audit-timeline.util';
 import { DetailTimelineComponent } from 'src/app/shared/components/detail-panel/detail-timeline.component';
 import { presaleDocs, presaleFilesOf } from 'src/app/shared/utils/presale-documents';
 import { DetailTimelineEntry } from 'src/app/shared/components/detail-panel/detail-panel.model';
@@ -1417,7 +1417,7 @@ export class QuotationListComponent implements AfterViewInit {
                 text: `${label}${move}${e.reason ? ` — ${e.reason}` : ''}`,
                 meta: [who, at ? formatAuditDate(at.toISOString()) : ''].filter(Boolean).join(' · '),
                 tone: e.action === 'DealRejected' || e.action === 'CustomerRejected' ? 'bad' : e.action === 'DealApproved' || e.action === 'CustomerAccepted' || e.action === 'Created' ? 'good' : e.action === 'DealRevoked' ? 'warn' : 'info',
-                changes: (e.changes || []).map((c: any) => ({ label: String(c.field ?? c.label ?? ''), from: String(c.oldValue ?? c.from ?? '—'), to: String(c.newValue ?? c.to ?? '—') })),
+                changes: readableEditChanges(e.changes),
               },
             });
           }

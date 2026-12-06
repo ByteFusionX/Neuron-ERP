@@ -42,6 +42,54 @@ export const toTimelineEntries = (entries: AuditLogEntry[] | null | undefined): 
     changes: entry.changes?.map((c) => ({ label: c.label, from: c.from ?? '—', to: c.to ?? '—' })),
   }));
 
+const fieldLabel = (field: string): string => {
+  const spaced = field.replace(/([A-Z])/g, ' $1').replace(/[._]/g, ' ').trim();
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1).toLowerCase();
+};
+
+const pickName = (v: any): string =>
+  v?.companyName || v?.name || v?.contactName || [v?.firstName, v?.lastName].filter(Boolean).join(' ') || '';
+
+/**
+ * Edit history stores raw values (JSON, ISO dates, ids). Turn one into something a person can read,
+ * or null when it can't be shown without dumping stored data.
+ */
+const readableValue = (raw: unknown): string | null => {
+  if (raw === undefined || raw === null || raw === '') return 'Empty';
+  const str = String(raw);
+  let v: any = str;
+  try { v = JSON.parse(str); } catch { /* plain or cut-off value */ }
+  if (Array.isArray(v)) return v.length ? `${v.length} ${v.length === 1 ? 'item' : 'items'}` : 'Empty';
+  if (v && typeof v === 'object') return pickName(v) || null;
+  if (typeof v === 'string') {
+    if (/^\s*[{[]/.test(v)) {
+      // Long values are stored cut off, so they no longer parse: keep only a name, never the raw text.
+      const grab = (k: string) => new RegExp('"' + k + '"\\s*:\\s*"([^"]+)"').exec(v)?.[1] || '';
+      return pickName({ companyName: grab('companyName'), name: grab('name'), contactName: grab('contactName'), firstName: grab('firstName'), lastName: grab('lastName') }) || null;
+    }
+    if (/^[a-f0-9]{24}$/i.test(v)) return null;
+    if (/^\d{4}-\d{2}-\d{2}(T|$)/.test(v)) {
+      const d = new Date(v);
+      return isNaN(d.getTime()) ? v : d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+    }
+    return v.length > 120 ? v.slice(0, 120) + '…' : v;
+  }
+  return String(v);
+};
+
+/** Edit-history changes as label/from/to a person can read; raw objects, ids and no-op changes are dropped. */
+export function readableEditChanges(list: any[] | null | undefined): { label: string; from: string; to: string }[] {
+  const out: { label: string; from: string; to: string }[] = [];
+  for (const c of list || []) {
+    const from = readableValue(c.oldValue ?? c.from);
+    const to = readableValue(c.newValue ?? c.to);
+    if (from === null && to === null) continue;
+    if (from === to) continue;
+    out.push({ label: fieldLabel(String(c.field ?? c.label ?? '')), from: from ?? 'Updated', to: to ?? 'Updated' });
+  }
+  return out;
+}
+
 const QUOTE_EDIT_LABELS: Record<string, string> = {
   Created: 'Quotation created', Updated: 'Quotation edited', StatusChanged: 'Status changed', QuoteSent: 'Quote sent',
   FollowUpUpdated: 'Follow-up updated', CustomerAccepted: 'Customer accepted', CustomerRejected: 'Customer rejected',
@@ -68,7 +116,7 @@ export function quoteHistoryTimeline(editHistory: any[] | null | undefined, audi
         tone: e.action === 'DealRejected' || e.action === 'CustomerRejected' ? 'bad'
           : e.action === 'DealApproved' || e.action === 'CustomerAccepted' || e.action === 'Created' ? 'good'
           : e.action === 'DealRevoked' ? 'warn' : 'info',
-        changes: (e.changes || []).map((c: any) => ({ label: String(c.field ?? c.label ?? ''), from: String(c.oldValue ?? c.from ?? '—'), to: String(c.newValue ?? c.to ?? '—') })),
+        changes: readableEditChanges(e.changes),
       },
     });
   }
