@@ -750,10 +750,10 @@ export class DnRegisterComponent implements OnInit, OnDestroy {
     { key: 'amount', label: 'Total', type: 'currency', total: true },
   ];
 
-  /** Total per line is qty x price; the footer sums those. */
+  /** Total per line is this DN's qty x price; the footer sums those. orderedQty is the job line's total, not this DN's. */
   itemRows(row: DeliveryNote): Record<string, any>[] {
     return (row.items || []).map((item) => {
-      const qty = item.orderedQty || 0;
+      const qty = item.currentDeliveryQty || 0;
       const unitPrice = item.unitSellingPrice || 0;
       return { description: item.description || '-', orderedQty: qty, unitPrice, amount: qty * unitPrice };
     });

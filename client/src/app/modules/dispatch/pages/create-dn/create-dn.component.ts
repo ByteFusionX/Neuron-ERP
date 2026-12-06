@@ -498,6 +498,16 @@ export class CreateDnComponent implements OnInit, OnChanges {
       });
 
       itemsArray.push(group);
+
+      // Pre-fill this DN with everything still available to deliver; the user can lower it or untick the line.
+      if (isAvailable && remaining > 0) {
+        this.selectedItems.add(index);
+        const control = group.get('currentDeliveryQty');
+        control?.enable({ emitEvent: false });
+        control?.setValue(remaining, { emitEvent: false });
+        control?.setValidators([Validators.required, Validators.min(1), Validators.max(remaining)]);
+        control?.updateValueAndValidity({ emitEvent: false });
+      }
         });
       },
       error: () => {
