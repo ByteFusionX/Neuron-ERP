@@ -790,18 +790,17 @@ export class ViewDealsheetComponent implements OnInit {
     return this.canRevoke && this.data?.quoteData?.dealData?.status === 'approved' && this.viewMode === 'deal';
   }
 
-  private readonly allocateStatusOrder = ['Pending', 'Work In Progress', 'OpenToWork', 'Completed'];
-
   async onRevoke(): Promise<void> {
+    // Only Pending and Open to Work jobs can be revoked; the server enforces the same rule.
     const allocateStatus = (this.data.quoteData as any).job?.allocateStatus;
-    if (allocateStatus && this.allocateStatusOrder.indexOf(allocateStatus) >= this.allocateStatusOrder.indexOf('OpenToWork')) {
-      this.toast.error('Deal cannot be revoked once the job has started allocation (Open to Work or later)');
+    if (allocateStatus && allocateStatus !== 'Pending' && allocateStatus !== 'OpenToWork') {
+      this.toast.error('Job already started — this deal cannot be revoked');
       return;
     }
     const { confirmed, reason } = await this.confirm.open({
       tone: 'warning',
       title: 'Revoke this deal?',
-      message: 'The deal goes back to pending and its job is put on hold with this reason. If the re-submitted deal is rejected, the job returns to the status it had.',
+      message: 'The deal goes back to pending and its job is put on hold with this reason. The job stays on hold, with its actions locked, until the deal is re-submitted and approved.',
       reason: true,
       reasonLabel: 'Reason for revoking',
       reasonMaxLength: 500,

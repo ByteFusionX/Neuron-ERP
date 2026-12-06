@@ -18,6 +18,7 @@ import { RouterLink } from '@angular/router';
         <path *ngSwitchCase="'send'" d="M14 2L7 9M14 2l-4.5 12-2.5-5-5-2.5L14 2z" />
         <path *ngSwitchCase="'refresh'" transform="scale(0.6667)" d="M4 4v6h6M20 20v-6h-6M5.5 15A7 7 0 0018 17.5M18.5 9A7 7 0 006 6.5" />
         <path *ngSwitchCase="'trash'" transform="scale(0.6667)" d="M4 7h16M10 11v6m4-6v6M5 7l1 12a2 2 0 002 2h8a2 2 0 002-2l1-12M9 7V4h6v3" />
+        <path *ngSwitchCase="'undo'" d="M5.5 3L2.5 6l3 3M2.5 6h7a4 4 0 010 8H6" />
         <g *ngSwitchCase="'withdraw'"><circle cx="8" cy="8" r="5.5" /><path d="M5.5 5.5l5 5M10.5 5.5l-5 5" /></g>
         <g *ngSwitchCase="'view'"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" /><circle cx="8" cy="8" r="2" /></g>
       </svg>
@@ -72,7 +73,7 @@ import { RouterLink } from '@angular/router';
 export class ActionButtonComponent {
   @Input() variant: 'primary' | 'secondary' | 'tool' | 'ghost' | 'outline' | 'warning' = 'secondary';
   /** Optional leading icon. */
-  @Input() icon: 'plus' | 'edit' | 'view' | 'check' | 'download' | 'upload' | 'withdraw' | 'send' | 'refresh' | 'trash' | null = null;
+  @Input() icon: 'plus' | 'edit' | 'view' | 'check' | 'download' | 'upload' | 'withdraw' | 'send' | 'refresh' | 'trash' | 'undo' | null = null;
   @Input() type: 'button' | 'submit' = 'button';
   @Input() form = '';
   @Input() disabled = false;

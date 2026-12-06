@@ -753,34 +753,23 @@ export class DealSheetListComponent implements OnInit, AfterViewInit, OnDestroy 
     });
   }
 
-  private readonly allocateStatusOrder = [
-    'Pending',
-    'Work In Progress',
-    'OpenToWork',
-    'Completed',
-  ];
-
+  /** Only a job that hasn't started work (Pending or Open to Work) can have its deal revoked. */
   private canRevokeDeal(row: Quotatation): boolean {
     const allocateStatus = row.job?.allocateStatus;
     if (!allocateStatus) return true;
-    return (
-      this.allocateStatusOrder.indexOf(allocateStatus) <
-      this.allocateStatusOrder.indexOf('OpenToWork')
-    );
+    return allocateStatus === 'Pending' || allocateStatus === 'OpenToWork';
   }
 
   async revokeDeal(row: Quotatation): Promise<void> {
     if (!this.canRevokeDeal(row)) {
-      this.toaster.error(
-        'Deal cannot be revoked once the job has started allocation (Open to Work or later)',
-      );
+      this.toaster.error('Job already started — this deal cannot be revoked');
       return;
     }
     const { confirmed, reason } = await this.confirm.open({
       tone: 'warning',
       title: 'Revoke this deal?',
       message:
-        'The deal goes back to pending and its job is put on hold with this reason. If the re-submitted deal is rejected, the job returns to the status it had.',
+        'The deal goes back to pending and its job is put on hold with this reason. The job stays on hold, with its actions locked, until the deal is re-submitted and approved.',
       reason: true,
       reasonLabel: 'Reason for revoking',
       reasonMaxLength: 500,

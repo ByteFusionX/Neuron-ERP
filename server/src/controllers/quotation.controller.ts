@@ -3303,9 +3303,7 @@ export const rejectDeal = async (req: Request, res: Response, next: NextFunction
         } as any);
         backfillEditHistoryEditor(deal, userData?._id ?? (req.user as any)?.id);
         const savedDeal = await deal.save();
-        // A rejected re-submission after a revoke puts the held job back where it was before the revoke.
-        const heldJob = await Job.findOne({ quoteId, isDeleted: { $ne: true }, preRevokeStatus: { $exists: true } });
-        if (heldJob) await restoreRevokedJob(req, heldJob, `Deal re-submission rejected — ${comment}`);
+        // A job held by a revoke stays on hold through a rejection; only a re-approval releases it.
         await logAudit(req, {
             entityType: 'quotation',
             entityId: savedDeal._id,
@@ -3384,9 +3382,9 @@ export const revokeDeal = async (req: Request, res: Response, next: NextFunction
         }
 
         const job = await Job.findOne({ quoteId: quoteId, isDeleted: { $ne: true } });
-        const allocateStatusOrder: string[] = Object.values(allocateStatus);
-        if (job && allocateStatusOrder.indexOf(job.allocateStatus) >= allocateStatusOrder.indexOf(allocateStatus.OpenToWork)) {
-            return res.status(409).json({ message: 'Deal cannot be revoked once the job has started allocation (Open to Work or later)' });
+        // Only a job that hasn't started work can be revoked: Pending (not allocated) or Open to Work (allocated, not started)
+        if (job && job.allocateStatus !== allocateStatus.Pending && job.allocateStatus !== allocateStatus.OpenToWork) {
+            return res.status(409).json({ message: `Job already started — deal cannot be revoked (job is ${job.allocateStatus})` });
         }
 
         // Deals approved before approvedDate existed: recover the first approval from history so it isn't lost.

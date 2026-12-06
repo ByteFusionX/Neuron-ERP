@@ -53,7 +53,7 @@
             <app-action-button variant="outline" *ngIf="approvedPo && viewMode === 'deal'" (click)="switchToPoView()" icon="view">View Purchase Order</app-action-button>
             <app-action-button variant="outline" *ngIf="approvedPo && viewMode === 'po'" (click)="switchToDealView()">Back to Deal Sheet</app-action-button>
             <app-action-button variant="outline" *ngIf="data.quoteData.dealData.status !== 'approved' && canUpdate && viewMode === 'deal'" (click)="onUpdate()" icon="edit">Edit deal</app-action-button>
-            <app-action-button variant="warning" *ngIf="canRevokeDeal" [disabled]="isRevoking" (click)="onRevoke()">
+            <app-action-button variant="warning" *ngIf="canRevokeDeal" [disabled]="isRevoking" (click)="onRevoke()" icon="undo">
                 {{ isRevoking ? 'Revoking...' : 'Revoke' }}
             </app-action-button>
             <app-action-button variant="outline" *ngIf="data.approval && canRejectDeal && viewMode === 'deal'" [disabled]="isRejecting" (click)="onReject()">
