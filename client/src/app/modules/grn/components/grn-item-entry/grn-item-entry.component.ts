@@ -119,7 +119,7 @@ export class GrnItemEntryComponent {
   compact = false;
 
   readonly chips: { key: GrnFilter; label: string; hint: string }[] = [
-    { key: 'discrepancy', label: 'Discrepancy', hint: 'Lines received short, over or with rejections' },
+    { key: 'discrepancy', label: 'Difference', hint: 'Lines received short, over or with rejections' },
     { key: 'rejected', label: 'Rejected', hint: 'Lines with a rejected quantity' },
     { key: 'errors', label: 'Errors', hint: 'Lines with a field to fix' },
     { key: 'done', label: 'Fully received', hint: 'Lines with nothing left to receive' },
@@ -142,12 +142,22 @@ export class GrnItemEntryComponent {
     return !this.locked && this.num(line, 'balanceQty') === 0;
   }
 
-  /** Quantities can't be typed: the GRN is saved, the LPO is closed, or the line has no balance. */
+  /**
+   * Received can't be typed: the LPO is closed or the line has no balance. On an edited GRN it is the extra
+   * qty arriving now, blocked for serial-tracked lines (their serials need a new GRN) and when nothing is open.
+   */
   qtyReadonly(line: AbstractControl): boolean {
-    return this.locked || this.disabled || this.isDone(line);
+    if (this.locked) return this.disabled || this.text(line, 'trackingType') === 'Serial' || this.num(line, 'balanceQty') <= 0;
+    return this.disabled || this.isDone(line);
+  }
+
+  /** Rejected stays editable on an edited GRN (it can only grow, by what arrives now). */
+  rejectedReadonly(line: AbstractControl): boolean {
+    return this.locked ? this.disabled : this.qtyReadonly(line);
   }
 
   hasDiscrepancy(line: AbstractControl): boolean {
+    if (this.locked) return this.num(line, 'rejectedQty') > 0;
     return this.num(line, 'rejectedQty') > 0 || this.num(line, 'receivedQty') !== this.num(line, 'balanceQty');
   }
 

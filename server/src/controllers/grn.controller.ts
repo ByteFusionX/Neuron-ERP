@@ -56,6 +56,236 @@ export const generateGRNNumber = async (req: Request, res: Response) => {
   }
 };
 
+type GrnStockContext = {
+  grn: any; grnNo: string; purchaseOrder: any; purchaseOrderId: any; populatedPurchaseOrder: any;
+  warehouse: any; quarantineWarehouse: any; derivedJobId: any; grnDate: any; employee: any;
+  warnings: string[]; stockNotes: string[];
+};
+
+/** Post one GRN line's accepted qty to stock (reserved for the job) and its rejected qty to quarantine. */
+const postGrnLineStock = async (ctx: GrnStockContext, grnItem: any, i: number, acceptedQty: number, rejectedQty: number) => {
+  const { grn, grnNo, purchaseOrder, purchaseOrderId, populatedPurchaseOrder, warehouse, quarantineWarehouse, derivedJobId, grnDate, employee, warnings, stockNotes } = ctx;
+  if (acceptedQty <= 0 && rejectedQty <= 0) return;
+
+  const description = String(grnItem.itemDescription || '').trim();
+  const clean = (v: any) => { const t = String(v ?? '').trim(); return t === '-' ? '' : t; };
+  const partNoStr = clean(typeof grnItem.partNo === 'string' ? grnItem.partNo : grnItem.partNo?.partNo);
+  const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const exact = (s: string) => new RegExp(`^${escape(s)}$`, 'i');
+  const lpoPartId = (lpoItem: any) => String(lpoItem.partNo?._id || lpoItem.partNo || '');
+
+  // Item code first. The code on the GRN line (or the one the LPO line carries) identifies the product;
+  // the product identifies the LPO line. The description is only a fallback for older lines with no code.
+  const lpoByDescription = (purchaseOrder.items || []).find((lpoItem: any) =>
+    lpoItem.detail && description && lpoItem.detail.trim().toLowerCase() === description.toLowerCase());
+  const itemCodeStr = clean(grnItem.itemCode) || clean(lpoByDescription?.itemCode);
+
+  let codeProduct: any = null;
+  if (itemCodeStr) {
+    codeProduct = await Product.findOne({ itemCode: exact(itemCodeStr), isDeleted: { $ne: true } });
+  }
+  if (!codeProduct && partNoStr) {
+    codeProduct = await Product.findOne({ partNo: exact(partNoStr), isDeleted: { $ne: true } });
+  }
+
+  let matchingLpoItem: any = null;
+  if (itemCodeStr) {
+    matchingLpoItem = (purchaseOrder.items || []).find((lpoItem: any) => clean(lpoItem.itemCode).toLowerCase() === itemCodeStr.toLowerCase());
+  }
+  if (!matchingLpoItem && codeProduct) {
+    matchingLpoItem = (purchaseOrder.items || []).find((lpoItem: any) => lpoPartId(lpoItem) === String(codeProduct._id));
+  }
+  if (!matchingLpoItem) matchingLpoItem = lpoByDescription;
+
+  if (!matchingLpoItem) {
+    warnings.push(`"${description}" was not added to stock: it does not match any line on the LPO`);
+    return;
+  }
+
+  // Product: the item code, then the LPO line's link, then an exact description match. Lines with
+  // no matching product are skipped with a warning; GRN never creates products.
+  let product: any = codeProduct
+    || (matchingLpoItem.partNo ? await Product.findOne({ _id: matchingLpoItem.partNo?._id || matchingLpoItem.partNo, isDeleted: { $ne: true } }) : null);
+  if (!product && description) {
+    product = await Product.findOne({ productDescription: exact(description), isDeleted: { $ne: true } });
+  }
+  if (!product) {
+    warnings.push(`"${description}" was not added to stock: it is not in the product catalogue`);
+    return;
+  }
+  if (!product.itemCode) {
+    warnings.push(`"${description}" is linked to a product with no item code`);
+  }
+
+  // Keep the code on the GRN line, and on the LPO line if it was raised before lines carried one.
+  await GRN.updateOne({ _id: grn._id }, { $set: { [`items.${i}.itemCode`]: product.itemCode || '', ...(partNoStr || !product.partNo ? {} : { [`items.${i}.partNo`]: product.partNo }) } });
+  const lineIndex = purchaseOrder.items.indexOf(matchingLpoItem);
+  const lpoPatch: any = {};
+  if (!matchingLpoItem.partNo) lpoPatch[`items.${lineIndex}.partNo`] = product._id;
+  if (!clean(matchingLpoItem.itemCode) && product.itemCode) lpoPatch[`items.${lineIndex}.itemCode`] = product.itemCode;
+  if (!clean(matchingLpoItem.productPartNo) && product.partNo) lpoPatch[`items.${lineIndex}.productPartNo`] = product.partNo;
+  if (lineIndex >= 0 && Object.keys(lpoPatch).length) {
+    await PurchaseOrder.updateOne({ _id: purchaseOrderId }, { $set: lpoPatch });
+    if (!matchingLpoItem.partNo) matchingLpoItem.partNo = product._id;
+  }
+
+  const unitCost = Number(matchingLpoItem.unitCost) || 0;
+
+  const commonStockData = {
+    product: product._id,
+    unitCost,
+    referenceType: 'GRN',
+    referenceId: grn._id,
+    referenceNo: grnNo,
+    supplier: populatedPurchaseOrder?.supplierId?._id || populatedPurchaseOrder?.supplierId,
+    lpoNo: populatedPurchaseOrder?.poNo || undefined,
+    remarks: grnItem.remarks,
+    movementDate: new Date(grnDate),
+    createdBy: employee._id,
+  };
+
+  if (!warehouse) {
+    // No receiving warehouse chosen: record the GRN but do not post stock.
+    if ((acceptedQty > 0 || rejectedQty > 0) && !warnings.includes('No receiving warehouse selected, so no stock was posted')) {
+      warnings.push('No receiving warehouse selected, so no stock was posted');
+    }
+    return;
+  }
+  if (acceptedQty > 0) {
+    await postStock({ ...commonStockData, warehouse, type: 'Receipt', direction: 'in', quantity: acceptedQty });
+    // Goods bought for a job are claimed for it as soon as they arrive.
+    if (derivedJobId && mongoose.Types.ObjectId.isValid(derivedJobId)) {
+      try {
+        const job: any = await Job.findById(derivedJobId).populate('quoteId', 'client').lean();
+        const reservedQty = Math.floor(acceptedQty);
+        if (job && reservedQty > 0) {
+          await reserveStock({
+            product: product._id,
+            quantity: reservedQty,
+            sourceType: 'Job',
+            job: job._id,
+            quote: job.quoteId?._id,
+            customer: job.quoteId?.client,
+            warehouse,
+            createdBy: employee._id,
+          });
+        }
+      } catch (reserveError) {
+        console.error('Could not reserve GRN stock for job:', reserveError);
+        warnings.push(`"${description}" was added to stock but could not be reserved for the job`);
+      }
+    }
+  }
+  if (rejectedQty > 0) {
+    await postStock({
+      ...commonStockData,
+      warehouse: quarantineWarehouse || warehouse,
+      type: 'Quarantine',
+      direction: 'in',
+      quantity: rejectedQty,
+      bucket: 'Quarantine',
+      reason: grnItem.rejectionReason || grnItem.discrepancyType,
+    });
+  }
+  if (acceptedQty > 0 || rejectedQty > 0) {
+    stockNotes.push(`${product.itemCode || 'No item code'}: ${acceptedQty > 0 ? `${acceptedQty} added to stock` : ''}${acceptedQty > 0 && rejectedQty > 0 ? ', ' : ''}${rejectedQty > 0 ? `${rejectedQty} to quarantine` : ''}`);
+  }
+};
+
+/** Close the LPO when every line is accepted in full, and stamp the LPO's receipt status on all its GRNs. */
+const refreshLpoReceipt = async (purchaseOrderId: any, populatedPurchaseOrder: any) => {
+  const allGRNs = await GRN.find({
+    purchaseOrderId,
+    isDeleted: { $ne: true }
+  });
+
+  const lpoItems = populatedPurchaseOrder?.items || [];
+  let allItemsFullyReceived = true;
+
+  if (lpoItems.length > 0) {
+    const productCache = new Map<string, string>();
+    
+    for (const lpoItem of lpoItems) {
+      const orderedQty = Number(lpoItem.quantity) || 0;
+      if (orderedQty <= 0) {
+        continue;
+      }
+
+      let totalAcceptedQty = 0;
+      const lpoPartNoId = typeof lpoItem.partNo === 'object' && lpoItem.partNo?._id
+        ? lpoItem.partNo._id.toString()
+        : (typeof lpoItem.partNo === 'string' && mongoose.Types.ObjectId.isValid(lpoItem.partNo)
+            ? lpoItem.partNo
+            : null);
+
+      for (const grn of allGRNs) {
+        if (grn.items && Array.isArray(grn.items)) {
+          for (const grnItem of grn.items) {
+            let partNoMatch = false;
+            
+            if (lpoPartNoId && grnItem.partNo && typeof grnItem.partNo === 'string' && grnItem.partNo !== '-') {
+              let productId = productCache.get(grnItem.partNo);
+              if (!productId) {
+                const product = await Product.findOne({
+                  partNo: new RegExp(`^${grnItem.partNo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'),
+                  isDeleted: { $ne: true }
+                });
+                if (product) {
+                  productId = product._id.toString();
+                  productCache.set(grnItem.partNo, productId);
+                }
+              }
+              
+              if (productId && productId === lpoPartNoId) {
+                partNoMatch = true;
+              }
+            }
+            
+            const descriptionMatch = lpoItem.detail && grnItem.itemDescription && 
+              lpoItem.detail.trim().toLowerCase() === grnItem.itemDescription.trim().toLowerCase();
+            
+            const codeMatch = !!String(lpoItem.itemCode || '').trim() && !!String(grnItem.itemCode || '').trim()
+              && String(lpoItem.itemCode).trim().toLowerCase() === String(grnItem.itemCode).trim().toLowerCase();
+
+            if (partNoMatch || descriptionMatch || codeMatch) {
+              if (!grn.inspectionResult || ['Passed', 'Partial'].includes(grn.inspectionResult)) {
+                totalAcceptedQty += Number(grnItem.acceptedQty) || 0;
+              }
+            }
+          }
+        }
+      }
+
+      if (totalAcceptedQty < orderedQty) {
+        allItemsFullyReceived = false;
+        break;
+      }
+    }
+  }
+
+  if (allItemsFullyReceived && lpoItems.length > 0) {
+    await PurchaseOrder.findByIdAndUpdate(purchaseOrderId, {
+      poStatus: 'Closed'
+    });
+
+    const jobId = populatedPurchaseOrder?.purchaseId?.jobId?._id || populatedPurchaseOrder?.purchaseId?.jobId || 
+                  populatedPurchaseOrder?.jobId?._id || populatedPurchaseOrder?.jobId;
+    
+    if (jobId && mongoose.Types.ObjectId.isValid(jobId)) {
+      await checkAndUpdateJobCompletionStatus(jobId.toString());
+    }
+  }
+
+  // Receipt progress belongs to the whole LPO, independently of its return workflow.
+  const receivedTotal = allGRNs.reduce((sum, receipt) => sum + receipt.items.reduce((n, item) => n + Number(item.receivedQty || 0), 0), 0);
+  const acceptedTotal = allGRNs.reduce((sum, receipt) => sum + receipt.items.reduce((n, item) => n + Number(item.acceptedQty || 0), 0), 0);
+  const receiptStatus = receivedTotal <= 0 ? 'Not Received'
+    : acceptedTotal <= 0 ? 'Fully Rejected'
+    : allItemsFullyReceived && lpoItems.length > 0 ? 'Fully Received' : 'Partially Received';
+  await GRN.updateMany({ purchaseOrderId, isDeleted: { $ne: true } }, { $set: { receiptStatus } });
+  return { allItemsFullyReceived, lpoItems, receiptStatus };
+};
+
 export const createGRN = async (req: Request, res: Response) => {
   try {
     const {
@@ -260,221 +490,15 @@ export const createGRN = async (req: Request, res: Response) => {
     const stockNotes: string[] = [];
     const populatedPurchaseOrder = populatedGrn.purchaseOrderId as any;
 
+    const stockContext: GrnStockContext = {
+      grn, grnNo, purchaseOrder, purchaseOrderId, populatedPurchaseOrder,
+      warehouse, quarantineWarehouse, derivedJobId, grnDate, employee, warnings, stockNotes,
+    };
     for (let i = 0; i < items.length; i++) {
-      const grnItem = items[i];
-      const acceptedQty = Number(grnItem.acceptedQty);
-      const rejectedQty = Number(grnItem.rejectedQty) || 0;
-
-      if (acceptedQty <= 0 && rejectedQty <= 0) {
-        continue;
-      }
-
-      const description = String(grnItem.itemDescription || '').trim();
-      const clean = (v: any) => { const t = String(v ?? '').trim(); return t === '-' ? '' : t; };
-      const partNoStr = clean(typeof grnItem.partNo === 'string' ? grnItem.partNo : grnItem.partNo?.partNo);
-      const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const exact = (s: string) => new RegExp(`^${escape(s)}$`, 'i');
-      const lpoPartId = (lpoItem: any) => String(lpoItem.partNo?._id || lpoItem.partNo || '');
-
-      // Item code first. The code on the GRN line (or the one the LPO line carries) identifies the product;
-      // the product identifies the LPO line. The description is only a fallback for older lines with no code.
-      const lpoByDescription = (purchaseOrder.items || []).find((lpoItem: any) =>
-        lpoItem.detail && description && lpoItem.detail.trim().toLowerCase() === description.toLowerCase());
-      const itemCodeStr = clean(grnItem.itemCode) || clean(lpoByDescription?.itemCode);
-
-      let codeProduct: any = null;
-      if (itemCodeStr) {
-        codeProduct = await Product.findOne({ itemCode: exact(itemCodeStr), isDeleted: { $ne: true } });
-      }
-      if (!codeProduct && partNoStr) {
-        codeProduct = await Product.findOne({ partNo: exact(partNoStr), isDeleted: { $ne: true } });
-      }
-
-      let matchingLpoItem: any = null;
-      if (itemCodeStr) {
-        matchingLpoItem = (purchaseOrder.items || []).find((lpoItem: any) => clean(lpoItem.itemCode).toLowerCase() === itemCodeStr.toLowerCase());
-      }
-      if (!matchingLpoItem && codeProduct) {
-        matchingLpoItem = (purchaseOrder.items || []).find((lpoItem: any) => lpoPartId(lpoItem) === String(codeProduct._id));
-      }
-      if (!matchingLpoItem) matchingLpoItem = lpoByDescription;
-
-      if (!matchingLpoItem) {
-        warnings.push(`"${description}" was not added to stock: it does not match any line on the LPO`);
-        continue;
-      }
-
-      // Product: the item code, then the LPO line's link, then an exact description match. Lines with
-      // no matching product are skipped with a warning; GRN never creates products.
-      let product: any = codeProduct
-        || (matchingLpoItem.partNo ? await Product.findOne({ _id: matchingLpoItem.partNo?._id || matchingLpoItem.partNo, isDeleted: { $ne: true } }) : null);
-      if (!product && description) {
-        product = await Product.findOne({ productDescription: exact(description), isDeleted: { $ne: true } });
-      }
-      if (!product) {
-        warnings.push(`"${description}" was not added to stock: it is not in the product catalogue`);
-        continue;
-      }
-      if (!product.itemCode) {
-        warnings.push(`"${description}" is linked to a product with no item code`);
-      }
-
-      // Keep the code on the GRN line, and on the LPO line if it was raised before lines carried one.
-      await GRN.updateOne({ _id: grn._id }, { $set: { [`items.${i}.itemCode`]: product.itemCode || '', ...(partNoStr || !product.partNo ? {} : { [`items.${i}.partNo`]: product.partNo }) } });
-      const lineIndex = purchaseOrder.items.indexOf(matchingLpoItem);
-      const lpoPatch: any = {};
-      if (!matchingLpoItem.partNo) lpoPatch[`items.${lineIndex}.partNo`] = product._id;
-      if (!clean(matchingLpoItem.itemCode) && product.itemCode) lpoPatch[`items.${lineIndex}.itemCode`] = product.itemCode;
-      if (!clean(matchingLpoItem.productPartNo) && product.partNo) lpoPatch[`items.${lineIndex}.productPartNo`] = product.partNo;
-      if (lineIndex >= 0 && Object.keys(lpoPatch).length) {
-        await PurchaseOrder.updateOne({ _id: purchaseOrderId }, { $set: lpoPatch });
-        if (!matchingLpoItem.partNo) matchingLpoItem.partNo = product._id;
-      }
-
-      const unitCost = Number(matchingLpoItem.unitCost) || 0;
-
-      const commonStockData = {
-        product: product._id,
-        unitCost,
-        referenceType: 'GRN',
-        referenceId: grn._id,
-        referenceNo: grnNo,
-        supplier: populatedPurchaseOrder?.supplierId?._id || populatedPurchaseOrder?.supplierId,
-        lpoNo: populatedPurchaseOrder?.poNo || undefined,
-        remarks: grnItem.remarks,
-        movementDate: new Date(grnDate),
-        createdBy: employee._id,
-      };
-
-      if (!warehouse) {
-        // No receiving warehouse chosen: record the GRN but do not post stock.
-        if ((acceptedQty > 0 || rejectedQty > 0) && !warnings.includes('No receiving warehouse selected, so no stock was posted')) {
-          warnings.push('No receiving warehouse selected, so no stock was posted');
-        }
-        continue;
-      }
-      if (acceptedQty > 0) {
-        await postStock({ ...commonStockData, warehouse, type: 'Receipt', direction: 'in', quantity: acceptedQty });
-        // Goods bought for a job are claimed for it as soon as they arrive.
-        if (derivedJobId && mongoose.Types.ObjectId.isValid(derivedJobId)) {
-          try {
-            const job: any = await Job.findById(derivedJobId).populate('quoteId', 'client').lean();
-            const reservedQty = Math.floor(acceptedQty);
-            if (job && reservedQty > 0) {
-              await reserveStock({
-                product: product._id,
-                quantity: reservedQty,
-                sourceType: 'Job',
-                job: job._id,
-                quote: job.quoteId?._id,
-                customer: job.quoteId?.client,
-                warehouse,
-                createdBy: employee._id,
-              });
-            }
-          } catch (reserveError) {
-            console.error('Could not reserve GRN stock for job:', reserveError);
-            warnings.push(`"${description}" was added to stock but could not be reserved for the job`);
-          }
-        }
-      }
-      if (rejectedQty > 0) {
-        await postStock({
-          ...commonStockData,
-          warehouse: quarantineWarehouse || warehouse,
-          type: 'Quarantine',
-          direction: 'in',
-          quantity: rejectedQty,
-          bucket: 'Quarantine',
-          reason: grnItem.rejectionReason || grnItem.discrepancyType,
-        });
-      }
-      if (acceptedQty > 0 || rejectedQty > 0) {
-        stockNotes.push(`${product.itemCode || 'No item code'}: ${acceptedQty > 0 ? `${acceptedQty} added to stock` : ''}${acceptedQty > 0 && rejectedQty > 0 ? ', ' : ''}${rejectedQty > 0 ? `${rejectedQty} to quarantine` : ''}`);
-      }
+      await postGrnLineStock(stockContext, items[i], i, Number(items[i].acceptedQty) || 0, Number(items[i].rejectedQty) || 0);
     }
 
-    const allGRNs = await GRN.find({
-      purchaseOrderId,
-      isDeleted: { $ne: true }
-    });
-
-    const lpoItems = populatedPurchaseOrder?.items || [];
-    let allItemsFullyReceived = true;
-
-    if (lpoItems.length > 0) {
-      const productCache = new Map<string, string>();
-      
-      for (const lpoItem of lpoItems) {
-        const orderedQty = Number(lpoItem.quantity) || 0;
-        if (orderedQty <= 0) {
-          continue;
-        }
-
-        let totalAcceptedQty = 0;
-        const lpoPartNoId = typeof lpoItem.partNo === 'object' && lpoItem.partNo?._id
-          ? lpoItem.partNo._id.toString()
-          : (typeof lpoItem.partNo === 'string' && mongoose.Types.ObjectId.isValid(lpoItem.partNo)
-              ? lpoItem.partNo
-              : null);
-
-        for (const grn of allGRNs) {
-          if (grn.items && Array.isArray(grn.items)) {
-            for (const grnItem of grn.items) {
-              let partNoMatch = false;
-              
-              if (lpoPartNoId && grnItem.partNo && typeof grnItem.partNo === 'string' && grnItem.partNo !== '-') {
-                let productId = productCache.get(grnItem.partNo);
-                if (!productId) {
-                  const product = await Product.findOne({
-                    partNo: new RegExp(`^${grnItem.partNo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'),
-                    isDeleted: { $ne: true }
-                  });
-                  if (product) {
-                    productId = product._id.toString();
-                    productCache.set(grnItem.partNo, productId);
-                  }
-                }
-                
-                if (productId && productId === lpoPartNoId) {
-                  partNoMatch = true;
-                }
-              }
-              
-              const descriptionMatch = lpoItem.detail && grnItem.itemDescription && 
-                lpoItem.detail.trim().toLowerCase() === grnItem.itemDescription.trim().toLowerCase();
-              
-              const codeMatch = !!String(lpoItem.itemCode || '').trim() && !!String(grnItem.itemCode || '').trim()
-                && String(lpoItem.itemCode).trim().toLowerCase() === String(grnItem.itemCode).trim().toLowerCase();
-
-              if (partNoMatch || descriptionMatch || codeMatch) {
-                if (!grn.inspectionResult || ['Passed', 'Partial'].includes(grn.inspectionResult)) {
-                  totalAcceptedQty += Number(grnItem.acceptedQty) || 0;
-                }
-              }
-            }
-          }
-        }
-
-        if (totalAcceptedQty < orderedQty) {
-          allItemsFullyReceived = false;
-          break;
-        }
-      }
-    }
-
-    if (allItemsFullyReceived && lpoItems.length > 0) {
-      await PurchaseOrder.findByIdAndUpdate(purchaseOrderId, {
-        poStatus: 'Closed'
-      });
-
-      const jobId = populatedPurchaseOrder?.purchaseId?.jobId?._id || populatedPurchaseOrder?.purchaseId?.jobId || 
-                    populatedPurchaseOrder?.jobId?._id || populatedPurchaseOrder?.jobId;
-      
-      if (jobId && mongoose.Types.ObjectId.isValid(jobId)) {
-        await checkAndUpdateJobCompletionStatus(jobId.toString());
-      }
-    }
+    const { allItemsFullyReceived, lpoItems, receiptStatus } = await refreshLpoReceipt(purchaseOrderId, populatedPurchaseOrder);
 
     const rejectedItems = (items || []).filter((item: any) => Number(item.rejectedQty) > 0);
     const totalAccepted = items.reduce((s: number, i: any) => s + (Number(i.acceptedQty) || 0), 0);
@@ -484,13 +508,6 @@ export const createGRN = async (req: Request, res: Response) => {
     if (allItemsFullyReceived && lpoItems.length > 0) {
       await logGrnAudit(req, grn, 'lpo-closed', `${populatedPurchaseOrder?.poNo || 'LPO'} fully received and closed`);
     }
-    // Receipt progress belongs to the whole LPO, independently of its return workflow.
-    const receivedTotal = allGRNs.reduce((sum, receipt) => sum + receipt.items.reduce((n, item) => n + Number(item.receivedQty || 0), 0), 0);
-    const acceptedTotal = allGRNs.reduce((sum, receipt) => sum + receipt.items.reduce((n, item) => n + Number(item.acceptedQty || 0), 0), 0);
-    const receiptStatus = receivedTotal <= 0 ? 'Not Received'
-      : acceptedTotal <= 0 ? 'Fully Rejected'
-      : allItemsFullyReceived && lpoItems.length > 0 ? 'Fully Received' : 'Partially Received';
-    await GRN.updateMany({ purchaseOrderId, isDeleted: { $ne: true } }, { $set: { receiptStatus } });
     populatedGrn.set('receiptStatus', receiptStatus);
 
     if (rejectedItems.length > 0) {
@@ -1199,9 +1216,100 @@ export const updateGRN = async (req: Request, res: Response) => {
       }
     }
 
+    // Receiving more on this GRN: each line's receivedQty is the extra quantity that arrived now, and
+    // rejectedQty is the line's new rejected total (it can only grow). Only the difference is posted to stock.
+    const additions: { index: number; accepted: number; rejected: number }[] = [];
+    if (Array.isArray(items)) {
+      const sameLine = (a: any, b: any) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+      const purchaseOrder: any = await PurchaseOrder.findById(grn.purchaseOrderId);
+      const otherGRNs = purchaseOrder ? await GRN.find({ purchaseOrderId: purchaseOrder._id, isDeleted: { $ne: true } }) : [];
+      for (let i = 0; i < grn.items.length; i++) {
+        const line = grn.items[i];
+        const incoming = items[i];
+        if (!incoming || incoming.receivedQty === undefined) continue;
+        const added = Number(incoming.receivedQty) || 0;
+        const prevRejected = Number(line.rejectedQty) || 0;
+        const newRejected = incoming.rejectedQty === undefined ? prevRejected : Number(incoming.rejectedQty);
+        const addedRejected = newRejected - prevRejected;
+        if (isNaN(added) || isNaN(newRejected) || added < 0) {
+          return res.status(400).json({ success: false, message: `"${line.itemDescription}": invalid quantity` });
+        }
+        if (addedRejected < 0) {
+          return res.status(400).json({ success: false, message: `"${line.itemDescription}": rejected qty can't go below the ${prevRejected} already rejected` });
+        }
+        if (addedRejected > added + 0.000001) {
+          return res.status(400).json({ success: false, message: `"${line.itemDescription}": only ${added} newly received, so at most ${added} more can be rejected` });
+        }
+        if (added <= 0) continue;
+        const addedAccepted = added - addedRejected;
+        if (addedAccepted > 0 && line.trackingType === 'Serial') {
+          return res.status(400).json({ success: false, message: `"${line.itemDescription}" is serial-tracked: receive the extra units on a new GRN so their serial numbers are captured` });
+        }
+        if (addedAccepted > 0 && line.trackingType === 'Batch' && !line.batchNo) {
+          return res.status(400).json({ success: false, message: `"${line.itemDescription}" requires a batch / lot number` });
+        }
+        const lpoLine: any = (purchaseOrder?.items || []).find((l: any) => sameLine(l.detail, line.itemDescription));
+        if (lpoLine) {
+          const alreadyAccepted = otherGRNs.reduce((sum, g: any) => sum + (g.items || [])
+            .filter((gi: any) => sameLine(gi.itemDescription, line.itemDescription))
+            .reduce((n: number, gi: any) => n + (Number(gi.acceptedQty) || 0), 0), 0);
+          const open = Math.max(0, (Number(lpoLine.quantity) || 0) - alreadyAccepted);
+          if (addedAccepted > open + 0.000001) {
+            return res.status(400).json({
+              success: false,
+              message: `"${line.itemDescription}": only ${open} still open on the LPO, but ${addedAccepted} more accepted. Book the extra as rejected so it is returned.`
+            });
+          }
+        }
+        line.receivedQty = (Number(line.receivedQty) || 0) + added;
+        line.acceptedQty = (Number(line.acceptedQty) || 0) + addedAccepted;
+        line.rejectedQty = newRejected;
+        if (newRejected > 0) {
+          line.discrepancyType = line.discrepancyType || incoming.discrepancyType || 'Damaged';
+          line.rejectionReason = String(incoming.rejectionReason || line.rejectionReason || '').trim() || `${newRejected} unit(s) rejected`;
+        }
+        additions.push({ index: i, accepted: addedAccepted, rejected: addedRejected });
+      }
+      if (additions.length) {
+        // Newly rejected units open (or reopen) the return; otherwise the return workflow is left as it is.
+        if (additions.some((a) => a.rejected > 0)) {
+          grn.outcomeStatus = 'Return Required';
+          grn.invoiceStatus = 'Blocked by Return';
+        }
+      }
+    }
+
     await grn.save();
     if (diffs.length) await logGrnAudit(req, grn, 'updated', 'GRN details edited', diffs);
-    return res.status(200).json({ success: true, message: "GRN updated", data: grn });
+
+    const warnings: string[] = [];
+    const stockNotes: string[] = [];
+    if (additions.length) {
+      const employee = await getEmployeeData(req.user);
+      const purchaseOrder: any = await PurchaseOrder.findById(grn.purchaseOrderId);
+      const populatedPurchaseOrder: any = await PurchaseOrder.findById(grn.purchaseOrderId)
+        .populate('supplierId').populate({ path: 'purchaseId', populate: { path: 'jobId' } });
+      const stockContext: GrnStockContext = {
+        grn, grnNo: grn.grnNo, purchaseOrder, purchaseOrderId: grn.purchaseOrderId, populatedPurchaseOrder,
+        warehouse: grn.warehouse, quarantineWarehouse: grn.quarantineWarehouse, derivedJobId: grn.jobId,
+        grnDate: new Date(), employee, warnings, stockNotes,
+      };
+      for (const add of additions) {
+        await postGrnLineStock(stockContext, grn.items[add.index], add.index, add.accepted, add.rejected);
+      }
+      const { allItemsFullyReceived, lpoItems } = await refreshLpoReceipt(grn.purchaseOrderId, populatedPurchaseOrder);
+      const totalAccepted = additions.reduce((n, a) => n + a.accepted, 0);
+      const totalRejected = additions.reduce((n, a) => n + a.rejected, 0);
+      await logGrnAudit(req, grn, 'received-more',
+        `More goods received on this GRN: ${totalAccepted} accepted${totalRejected ? `, ${totalRejected} rejected (return required)` : ''}`);
+      if (allItemsFullyReceived && lpoItems.length > 0) {
+        await logGrnAudit(req, grn, 'lpo-closed', `${populatedPurchaseOrder?.poNo || 'LPO'} fully received and closed`);
+      }
+    }
+    return res.status(200).json({
+      success: true, message: "GRN updated", data: grn,
+      ...(warnings.length ? { warnings } : {}), ...(stockNotes.length ? { stockNotes } : {}),
+    });
   } catch (error: any) {
     console.error("Update GRN error:", error);
     return res.status(500).json({ success: false, message: "Failed to update GRN", error: error.message });

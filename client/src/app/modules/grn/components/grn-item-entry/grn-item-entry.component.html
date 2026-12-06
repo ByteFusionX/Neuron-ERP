@@ -81,15 +81,17 @@
                 <div class="ge-cell ge-num" title="Ordered">{{ num(line, 'orderedQty') }}</div>
                 <div class="ge-cell ge-num font-medium" title="Balance" [class.!text-red-600]="num(line, 'balanceQty') === 0">{{ num(line, 'balanceQty') }}</div>
                 <div>
-                  <app-sf-number formControlName="receivedQty" [min]="0" [stepper]="false" [readonly]="qtyReadonly(line)" placeholder="0"
+                  <app-sf-number formControlName="receivedQty" [min]="0" [stepper]="false" [readonly]="qtyReadonly(line)" [class.ge-qty-exceeded]="line.get('receivedQty')?.hasError('overOrdered')" placeholder="0"
                     [attr.aria-label]="'Received qty for ' + text(line, 'itemDescription')"></app-sf-number>
-                  <p *ngIf="variance(line) !== 0" class="mt-1 text-[11px] text-amber-600">{{ variance(line) > 0 ? 'Over' : 'Short' }} by {{ variance(line) > 0 ? variance(line) : -variance(line) }}</p>
+                  <p *ngIf="locked && line.get('receivedQty')?.hasError('overOrdered')" class="mt-1 text-[11px] text-orange-600 dark:text-orange-400" role="status">Exceeds ordered qty</p>
+                  <p *ngIf="!locked && variance(line) !== 0" class="mt-1 text-[11px] text-amber-600">{{ variance(line) > 0 ? 'Over' : 'Short' }} by {{ variance(line) > 0 ? variance(line) : -variance(line) }}</p>
                 </div>
                 <div class="ge-cell ge-num font-medium" title="Accepted">{{ num(line, 'acceptedQty') }}</div>
                 <div>
-                  <app-sf-number formControlName="rejectedQty" [min]="0" [stepper]="false" [readonly]="qtyReadonly(line)" placeholder="0"
+                  <app-sf-number formControlName="rejectedQty" [min]="0" [stepper]="false" [readonly]="rejectedReadonly(line)" placeholder="0"
                     [class.ge-qty-exceeded]="line.get('rejectedQty')?.hasError('max')"
                     [attr.aria-label]="'Rejected qty for ' + text(line, 'itemDescription')"></app-sf-number>
+                  <p *ngIf="locked && line.get('rejectedQty')?.hasError('min')" class="mt-1 text-[11px] text-orange-600 dark:text-orange-400" role="status">Can't go below {{ num(line, 'prevRejectedQty') }}</p>
                   <p *ngIf="line.get('rejectedQty')?.hasError('max')" class="mt-1 text-[11px] text-orange-600 dark:text-orange-400" role="status">Qty exceeded</p>
                 </div>
                 <div class="ge-cell ge-num" title="Cost (unit)">{{ unitCost(line, i) | number: '1.2-2' }}</div>
@@ -99,7 +101,7 @@
                 <app-sf-textarea formControlName="serialNos" [readonly]="locked || disabled" [rows]="1"
                   expandOnFocus commaOnEnter placeholder="Scan or enter serial numbers"
                   [attr.aria-label]="'Serial numbers for ' + text(line, 'itemDescription')"></app-sf-textarea>
-                <app-sf-input formControlName="rejectionReason" [readonly]="locked || disabled || (!locked && isDone(line))" placeholder="Reject reason"
+                <app-sf-input formControlName="rejectionReason" [readonly]="disabled || (!locked && isDone(line))" placeholder="Reject reason"
                   [attr.aria-label]="'Reject reason for ' + text(line, 'itemDescription')"></app-sf-input>
               </div>
               </div>
@@ -114,23 +116,5 @@
         </ng-container>
       </div>
     </ng-container>
-  </div>
-
-  <!-- Compare PR awards with the job baseline for this receipt's items. -->
-  <div *ngIf="lines.length" class="sticky bottom-0 z-20 rounded-xl border border-gray-200 bg-gray-50/95 px-4 py-3 backdrop-blur dark:border-erp-border-dark dark:bg-gray-900/85">
-    <div *ngIf="costSummary as summary" class="flex flex-wrap items-end justify-end gap-5 text-right" aria-label="PR totals">
-      <div>
-        <p class="text-[11px] uppercase tracking-wide text-gray-500">Total cost</p>
-        <p class="text-sm font-semibold tabular-nums text-gray-900 dark:text-gray-100">{{ summary.prCost | number: '1.2-2' }}</p>
-      </div>
-      <div>
-        <p class="text-[11px] uppercase tracking-wide text-gray-500">Discount</p>
-        <p class="text-sm font-semibold tabular-nums text-gray-900 dark:text-gray-100">{{ summary.prDiscount | number: '1.2-2' }}</p>
-      </div>
-      <div>
-        <p class="text-[11px] uppercase tracking-wide text-gray-500">Net total</p>
-        <p class="text-sm font-semibold tabular-nums text-gray-900 dark:text-gray-100">{{ summary.prCost - summary.prDiscount | number: '1.2-2' }}</p>
-      </div>
-    </div>
   </div>
 </div>

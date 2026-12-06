@@ -426,14 +426,21 @@ export class CreateGrnComponent implements OnInit, AfterViewInit {
         itemsArray.clear();
         (grn.items || []).forEach((item: any, index: number) => {
           const group = this.createItemGroup(item, index);
-          // Balance at the time of receipt: what was received minus the recorded over/short.
-          group.addControl('balanceQty', this.fb.control((item.receivedQty || 0) - (item.quantityVariance || 0)));
+          // Received is the extra arriving now (starts at 0); accepted and rejected start at what this GRN
+          // already booked. Balance is what is still open on the LPO line until the GRNs load.
+          group.addControl('prevAcceptedQty', this.fb.control(item.acceptedQty || 0));
+          group.addControl('prevRejectedQty', this.fb.control(item.rejectedQty || 0));
+          group.addControl('balanceQty', this.fb.control(Math.max(0, (item.orderedQty || 0) - (item.acceptedQty || 0))));
+          group.get('receivedQty')?.setValue(0, { emitEvent: false });
+          group.get('rejectedQty')?.setValue(item.rejectedQty || 0, { emitEvent: false });
+          this.calculateAcceptedQty(group);
           group.get('uom')?.clearValidators();
           group.get('uom')?.updateValueAndValidity({ emitEvent: false });
           this.validateRejectedQty(group);
           itemsArray.push(group);
         });
 
+        this.loadEditBalances(po._id, grn._id);
         this.grnForm.markAsPristine();
         this.isLoading.set(false);
       },
@@ -442,6 +449,26 @@ export class CreateGrnComponent implements OnInit, AfterViewInit {
         this.toastr.error('Failed to load GRN');
         this.isLoading.set(false);
         this.closeDrawer();
+      },
+    });
+  }
+
+  /** Edit: balance = ordered minus what every GRN on the LPO has accepted for that line. */
+  private loadEditBalances(lpoId: string, grnId: string): void {
+    if (!lpoId) return;
+    this.grnService.getAllGRNsByLpoId(lpoId).subscribe({
+      next: (response: any) => {
+        const grns: any[] = response?.data || [];
+        const key = (v: any) => String(v || '').trim().toLowerCase();
+        this.items.controls.forEach((group: any) => {
+          const desc = key(group.get('itemDescription')?.value);
+          const otherAccepted = grns.filter((g) => String(g._id) !== String(grnId))
+            .reduce((sum, g) => sum + (g.items || []).filter((gi: any) => key(gi.itemDescription) === desc)
+              .reduce((n: number, gi: any) => n + (Number(gi.acceptedQty) || 0), 0), 0);
+          const open = Math.max(0, (group.get('orderedQty')?.value || 0) - otherAccepted - (group.get('prevAcceptedQty')?.value || 0));
+          group.get('balanceQty')?.setValue(open, { emitEvent: false });
+          this.validateRejectedQty(group);
+        });
       },
     });
   }
@@ -610,6 +637,18 @@ export class CreateGrnComponent implements OnInit, AfterViewInit {
     const rejectedQty = itemGroup.get('rejectedQty')?.value || 0;
     const receivedQty = itemGroup.get('receivedQty')?.value || 0;
 
+    if (this.isEditLine(itemGroup)) {
+      // Edit: rejected can only grow, by at most what arrived now; accepted can't pass the ordered qty.
+      const prevRejected = itemGroup.get('prevRejectedQty')?.value || 0;
+      const addedRejected = rejectedQty - prevRejected;
+      const addedAccepted = receivedQty - Math.max(0, addedRejected);
+      const rejCtl = itemGroup.get('rejectedQty');
+      const recCtl = itemGroup.get('receivedQty');
+      rejCtl?.setErrors(addedRejected < 0 ? { min: true } : addedRejected > receivedQty ? { max: true } : null);
+      recCtl?.setErrors(receivedQty < 0 ? { min: true } : addedAccepted > (itemGroup.get('balanceQty')?.value || 0) ? { overOrdered: true } : null);
+      return;
+    }
+
     if (rejectedQty > receivedQty) {
       itemGroup.get('rejectedQty')?.setErrors({ max: true });
     } else {
@@ -632,7 +671,12 @@ export class CreateGrnComponent implements OnInit, AfterViewInit {
       (itemGroup.get('receivedQty')?.value || 0) !== (itemGroup.get('balanceQty')?.value || 0);
   }
 
+  private isEditLine(itemGroup: FormGroup): boolean {
+    return !!itemGroup.get('prevAcceptedQty');
+  }
+
   private updateDiscrepancyValidation(itemGroup: FormGroup): void {
+    if (this.isEditLine(itemGroup)) return;
     const receivedQty = itemGroup.get('receivedQty')?.value || 0;
     const balanceQty = itemGroup.get('balanceQty')?.value || 0;
     const rejectedQty = itemGroup.get('rejectedQty')?.value || 0;
@@ -669,6 +713,12 @@ export class CreateGrnComponent implements OnInit, AfterViewInit {
 
   calculateAcceptedQty(itemGroup: FormGroup): void {
     const receivedQty = itemGroup.get('receivedQty')?.value || 0;
+    if (this.isEditLine(itemGroup)) {
+      // Edit: what arrives now adds to the accepted total, less any newly rejected units.
+      const addedRejected = Math.max(0, (itemGroup.get('rejectedQty')?.value || 0) - (itemGroup.get('prevRejectedQty')?.value || 0));
+      itemGroup.get('acceptedQty')?.setValue((itemGroup.get('prevAcceptedQty')?.value || 0) + receivedQty - Math.min(addedRejected, receivedQty), { emitEvent: false });
+      return;
+    }
     const rejectedQty = Math.min(itemGroup.get('rejectedQty')?.value || 0, receivedQty);
     itemGroup.get('acceptedQty')?.setValue(receivedQty - rejectedQty, { emitEvent: false });
   }
@@ -903,6 +953,12 @@ export class CreateGrnComponent implements OnInit, AfterViewInit {
       itemsArray.controls.forEach((itemGroup: any, index: number) => {
         const receivedQty = itemGroup.get('receivedQty');
         const rejectedQty = itemGroup.get('rejectedQty');
+        if (receivedQty?.errors?.['overOrdered']) {
+          invalidFieldLabels.push(`Row ${index + 1}: Received Qty (accepted would exceed the ordered qty)`);
+        }
+        if (rejectedQty?.errors?.['min'] && itemGroup.get('prevRejectedQty')) {
+          invalidFieldLabels.push(`Row ${index + 1}: Rejected Qty (can't go below what was already rejected)`);
+        }
         if (rejectedQty?.errors?.['max']) {
           invalidFieldLabels.push(
             `Row ${index + 1}: Rejected Qty (exceeds balance)`,
