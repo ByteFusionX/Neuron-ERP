@@ -19,7 +19,6 @@
             [createLabel]="createQuotation ? 'Create Quote' : ''"
             [rowActions]="rowActions"
             [rowSelectable]="canSelectQuotationRow"
-            [rowOpenable]="canOpenQuotationRow"
             [views]="views"
             (viewChange)="onViewChange($event)"
             [bulkActions]="bulkActions"
@@ -69,6 +68,7 @@
 
         <!-- left: optional, per-tab (outline) -->
         <ng-template #detailFooterLeftTemplate let-row let-tab="tab">
+            <ng-container *ngIf="!isCreatorOnlyView(row)">
             <ng-container *ngIf="tab === 'followups' && !isFollowUpClosed(row)">
                 <ng-container *ngIf="followUpView(row).open; else scheduleOnly">
                     <app-action-button variant="outline" (click)="onScheduleFollowUp(row)">Reschedule</app-action-button>
@@ -81,11 +81,12 @@
             <app-action-button *ngIf="tab === 'events'" variant="outline" icon="plus" (click)="onAddEvent(row)">Add event</app-action-button>
             <app-action-button *ngIf="tab === 'notes'" variant="outline" icon="plus" (click)="onAddNote(row)">Add note</app-action-button>
             <app-action-button *ngIf="tab === 'documents' && canUploadLpo(row)" variant="outline" (click)="startLpoUpload(row)">Upload LPO</app-action-button>
+            </ng-container>
         </ng-template>
 
         <!-- right: permanent, every tab (filled) -->
         <ng-template #detailFooterTemplate let-row let-tab="tab">
-            <app-action-button variant="primary" (click)="openFullQuotation(row, $event)" icon="view">Detail view</app-action-button>
+            <app-action-button *ngIf="!isCreatorOnlyView(row)" variant="primary" (click)="openFullQuotation(row, $event)" icon="view">Detail view</app-action-button>
         </ng-template>
 
         <ng-template #detailTemplate let-row let-tab="tab">
@@ -102,7 +103,7 @@
                     <app-detail-table layout="list" title="Line items" [columns]="itemColumns" [rows]="itemRows(row)" showTotals [currency]="row.currency"></app-detail-table>
                 </ng-container>
 
-                <app-follow-up-panel *ngSwitchCase="'followups'" subject="quotation" [view]="followUpView(row)" [closed]="isFollowUpClosed(row)" (cancel)="onCancelFollowUp(row)"></app-follow-up-panel>
+                <app-follow-up-panel *ngSwitchCase="'followups'" subject="quotation" [view]="followUpView(row)" [closed]="isFollowUpClosed(row)" [readonly]="isCreatorOnlyView(row)" (cancel)="onCancelFollowUp(row)"></app-follow-up-panel>
 
                 <ng-container *ngSwitchCase="'events'">
                     <app-detail-task-list
@@ -110,6 +111,7 @@
                         defaultFilter="event"
                         [showTasks]="false"
                         [showEvents]="true"
+                        [readonly]="isCreatorOnlyView(row)"
                         (add)="onAddEvent(row)"
                         (toggle)="onToggleEvent(row, $event)"
                         (eventOutcome)="onEventOutcome(row, $event.item, $event.status)"
@@ -122,13 +124,13 @@
                         title="Customer LPO"
                         emptyMessage="No Documents uploaded yet."
                         [documents]="lpoDocuments(row)"
-                        [removable]="row.dealData?.status === 'rejected' || row.dealData?.status === 'revoked'"
+                        [removable]="!isCreatorOnlyView(row) && (row.dealData?.status === 'rejected' || row.dealData?.status === 'revoked')"
                         [removeDetails]="lpoRemoveDetails(row)"
                         (open)="onLpoPreviewDoc(row, $event)"
                         (download)="onLpoDownloadDoc(row, $event)"
                         (remove)="onLpoRemoveDoc(row, $event)"></app-detail-documents>
                 </ng-container>
-                <app-quote-notes-panel *ngSwitchCase="'notes'" [notes]="row.notes" [locked]="row.status === 'Won'" (edit)="onEditNote(row, $event)" (remove)="onDeleteNote(row, $event)"></app-quote-notes-panel>
+                <app-quote-notes-panel *ngSwitchCase="'notes'" [notes]="row.notes" [locked]="row.status === 'Won'" [readonly]="isCreatorOnlyView(row)" (edit)="onEditNote(row, $event)" (remove)="onDeleteNote(row, $event)"></app-quote-notes-panel>
                 <ng-container *ngSwitchCase="'history'">
                     <app-detail-timeline *ngIf="canSeeHistory(row); else noHistoryAccess" [entries]="(historyFor(row) | async) ?? []" emptyMessage="No history recorded yet."></app-detail-timeline>
                     <ng-template #noHistoryAccess><p class="text-[13px] text-gray-500 dark:text-gray-400">History is only visible to super admins and the quotation's owner.</p></ng-template>

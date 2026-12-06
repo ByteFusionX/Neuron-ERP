@@ -53,7 +53,7 @@
 
     <!-- left: optional, per-tab (outline) -->
     <ng-template #detailFooterLeftTemplate let-row let-tab="tab">
-      <ng-container [ngSwitch]="tab">
+      <ng-container *ngIf="!isCreatorOnlyView(row)" [ngSwitch]="tab">
         <ng-container *ngSwitchCase="'followups'">
           <ng-container *ngIf="!isFollowUpClosed(row)">
             <ng-container *ngIf="followUpView(row).open; else scheduleOnly">
@@ -76,7 +76,7 @@
 
     <!-- right: permanent, every tab (filled) -->
     <ng-template #detailFooterTemplate let-row>
-      <ng-container *ngIf="hasConvertibleStatus(row)">
+      <ng-container *ngIf="hasConvertibleStatus(row) && !isCreatorOnlyView(row)">
         <app-action-button variant="primary" (click)="convertToQuote(row)">Convert to Quote</app-action-button>
       </ng-container>
     </ng-template>
@@ -101,7 +101,7 @@
                 </p>
                 <p *ngIf="open.note" class="mt-1 text-xs text-gray-600 dark:text-gray-400">{{ open.note }}</p>
               </div>
-              <button type="button" (click)="onCancelFollowUp(row)"
+              <button *ngIf="!isCreatorOnlyView(row)" type="button" (click)="onCancelFollowUp(row)"
                 class="shrink-0 text-xs font-medium text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200">Cancel</button>
             </div>
           </div>
@@ -138,6 +138,7 @@
           defaultFilter="event"
           [showTasks]="false"
           [showEvents]="true"
+          [readonly]="isCreatorOnlyView(row)"
           (add)="onAddEvent(row)"
           (toggle)="onToggleEvent(row, $event)"
           (eventOutcome)="onEventOutcome(row, $event.item, $event.status)"
@@ -158,7 +159,7 @@
         <app-detail-documents *ngSwitchCase="'documents'"
           title="Enquiry files"
           [documents]="enquiryDocuments(row)"
-          [removable]="canUploadAttachments(row)"
+          [removable]="canUploadAttachments(row) && !isCreatorOnlyView(row)"
           [removeDetails]="documentRemoveDetails(row)"
           (open)="onDocumentOpen(row, $event)"
           (download)="onDocumentDownload(row, $event)"

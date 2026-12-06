@@ -28,7 +28,7 @@ type Filter = 'all' | 'task' | 'event';
         <p class="text-[11px] font-semibold uppercase tracking-wide text-gray-500">
           {{ eventTitle }} <span class="ml-1 rounded-full bg-gray-100 px-1.5 py-0.5 text-[10px] text-gray-600 dark:bg-gray-800 dark:text-gray-300">{{ count('event') }}</span>
         </p>
-        <button *ngIf="addable" type="button" (click)="add.emit('event')"
+        <button *ngIf="addable && !readonly" type="button" (click)="add.emit('event')"
           class="ml-auto inline-flex items-center gap-1.5 rounded-md border border-gray-200 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 dark:border-erp-border-dark dark:bg-erp-surface-dark dark:text-gray-200 dark:hover:bg-gray-800">
           <app-dp-icon name="plus" size="w-3.5 h-3.5"></app-dp-icon>Add event
         </button>
@@ -36,7 +36,7 @@ type Filter = 'all' | 'task' | 'event';
     </div>
 
     <!-- inline quick-add task input hidden for now, per-module tasks/events availability -->
-    <div *ngIf="addable && showTasks && filter !== 'event'" class="mb-3 flex items-center gap-2">
+    <div *ngIf="addable && !readonly && showTasks && filter !== 'event'" class="mb-3 flex items-center gap-2">
       <button type="button" (click)="add.emit('task')" title="Add task with more detail"
         class="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 dark:border-erp-border-dark dark:bg-erp-surface-dark dark:text-gray-200 dark:hover:bg-gray-800">
         <app-dp-icon name="tasks" size="w-3.5 h-3.5"></app-dp-icon>Add task
@@ -56,7 +56,7 @@ type Filter = 'all' | 'task' | 'event';
       <li *ngFor="let i of visible; trackBy: trackById"
         class="group flex items-start gap-3 rounded-lg border border-gray-200 bg-white px-3 py-2.5 dark:border-erp-border-dark dark:bg-erp-surface-dark">
         <button *ngIf="i.kind === 'task'" type="button" role="checkbox" [attr.aria-checked]="!!i.done" [attr.aria-label]="i.title"
-          (click)="toggle.emit(i)"
+          [disabled]="readonly" (click)="toggle.emit(i)"
           class="mt-0.5 grid h-4 w-4 shrink-0 place-content-center rounded border transition"
           [ngClass]="i.done ? 'border-violet-600 bg-violet-600 text-white' : 'border-gray-300 hover:border-violet-500 dark:border-gray-600'">
           <app-dp-icon *ngIf="i.done" name="check" size="w-3 h-3"></app-dp-icon>
@@ -88,14 +88,14 @@ type Filter = 'all' | 'task' | 'event';
                 class="flex items-center gap-1 truncate text-xs text-violet-600 hover:text-violet-800 hover:underline dark:text-violet-400">
                 <app-dp-icon name="eye" size="w-3.5 h-3.5"></app-dp-icon>{{ f.name }}
               </button>
-              <button type="button" (click)="deleteFile.emit({ item: i, file: f })" [attr.aria-label]="'Remove ' + f.name"
+              <button *ngIf="!readonly" type="button" (click)="deleteFile.emit({ item: i, file: f })" [attr.aria-label]="'Remove ' + f.name"
                 class="text-gray-400 hover:text-red-600 dark:hover:text-red-400">
                 <app-dp-icon name="close" size="w-3.5 h-3.5"></app-dp-icon>
               </button>
             </div>
           </div>
         </div>
-        <ng-container *ngIf="i.kind === 'event' && i.outcomeable && (!i.eventStatus || i.eventStatus === 'pending')">
+        <ng-container *ngIf="!readonly && i.kind === 'event' && i.outcomeable && (!i.eventStatus || i.eventStatus === 'pending')">
           <button type="button" (click)="eventOutcome.emit({ item: i, status: 'success' })" [attr.aria-label]="'Mark ' + i.title + ' successful'" matTooltip="Mark successful"
             class="mt-0.5 grid h-6 w-6 shrink-0 place-content-center rounded-md text-gray-400 opacity-0 transition hover:bg-emerald-50 hover:text-emerald-600 focus:opacity-100 group-hover:opacity-100 dark:hover:bg-emerald-950/40 dark:hover:text-emerald-400">
             <app-dp-icon name="check" size="w-3.5 h-3.5"></app-dp-icon>
@@ -105,7 +105,7 @@ type Filter = 'all' | 'task' | 'event';
             <app-dp-icon name="close" size="w-3.5 h-3.5"></app-dp-icon>
           </button>
         </ng-container>
-        <button *ngIf="i.deletable" type="button" (click)="remove.emit(i)" [attr.aria-label]="'Delete ' + i.title" matTooltip="Delete"
+        <button *ngIf="i.deletable && !readonly" type="button" (click)="remove.emit(i)" [attr.aria-label]="'Delete ' + i.title" matTooltip="Delete"
           class="mt-0.5 grid h-6 w-6 shrink-0 place-content-center rounded-md text-gray-400 opacity-0 transition hover:bg-red-50 hover:text-red-600 focus:opacity-100 group-hover:opacity-100 dark:hover:bg-red-950/40 dark:hover:text-red-400">
           <app-dp-icon name="trash" size="w-3.5 h-3.5"></app-dp-icon>
         </button>
@@ -124,6 +124,8 @@ type Filter = 'all' | 'task' | 'event';
 export class DetailTaskListComponent implements OnInit {
   @Input() items: DetailTaskItem[] = [];
   @Input({ transform: booleanAttribute }) addable = false;
+  /** View-only: hides add, complete, outcome and delete controls. */
+  @Input({ transform: booleanAttribute }) readonly = false;
   @Input() defaultFilter: Filter = 'all';
   /** Title shown next to the Add event button in the events tab. */
   @Input() eventTitle = 'Events';

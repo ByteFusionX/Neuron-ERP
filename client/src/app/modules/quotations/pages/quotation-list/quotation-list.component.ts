@@ -217,7 +217,6 @@ export class QuotationListComponent implements AfterViewInit {
   quoteSubtitle = (r: Quotatation) => r.client?.companyName ?? '';
   readonly eventsListComponent = EventsListComponent;
   canSelectQuotationRow = (row: Quotatation): boolean => !this.isCreatorOnlyView(row);
-  canOpenQuotationRow = (row: Quotatation): boolean => !this.isCreatorOnlyView(row);
 
   /** Ring-badge palette matching home-landing's `STATUS_CLASSES` pattern (bg-50/text-700/ring-200,
    *  plus dark variants and a `border-*` fallback for contexts that render a border instead of a ring). */
@@ -883,6 +882,10 @@ export class QuotationListComponent implements AfterViewInit {
    *  the same lock/order checks and confirmation as the old row-action menu. */
   onCellEdit(e: DataGridCellEditEvent<Quotatation>): void {
     const { row, column, oldValue, newValue } = e;
+    if (this.isCreatorOnlyView(row)) {
+      (row as any)[column.key] = oldValue;
+      return;
+    }
 
     if (column.key === 'status') {
       row.status = oldValue;
@@ -1724,7 +1727,8 @@ export class QuotationListComponent implements AfterViewInit {
     });
   }
 
-  private isCreatorOnlyView(row: Quotatation): boolean {
+  /** Raised the quote for someone else: can open the panel read-only, but take no action. */
+  isCreatorOnlyView(row: Quotatation): boolean {
     if (!this.userId) return false;
     return this.personId(row.createdByUser) === this.userId && this.personId(row.createdBy) !== this.userId;
   }
