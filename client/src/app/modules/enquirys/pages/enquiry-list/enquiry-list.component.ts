@@ -2,6 +2,7 @@ import { canCreateQuotation } from 'src/app/shared/utils/privilege-fallback';
 import { ALLOWED_UPLOAD_TYPES } from 'src/app/shared/constants/upload-types';
 import { AfterViewInit, Component, OnDestroy, OnInit, ViewChild, effect, inject } from '@angular/core';
 import { ConfirmDialogService } from 'src/app/shared/components/confirm-dialog';
+import { FormPromptService } from 'src/app/shared/components/form-prompt-modal/form-prompt.service';
 import { EnquiryFormDrawerComponent } from '../enquiry-form-drawer/enquiry-form-drawer.component';
 import {
   FormBuilder,
@@ -253,6 +254,8 @@ export class EnquiryListComponent implements OnInit, AfterViewInit, OnDestroy {
 
   private confirm = inject(ConfirmDialogService);
   private auditLog = inject(AuditLogService);
+  private formPrompt = inject(FormPromptService);
+  private accountingManagers: { label: string; value: string }[] = [];
 
   constructor(
     private fb: FormBuilder,
@@ -303,6 +306,10 @@ export class EnquiryListComponent implements OnInit, AfterViewInit, OnDestroy {
     this.salesPerson$ = this._employeeService.getAllEmployees();
     this.subscriptions.add(this.salesPerson$.subscribe((people) => {
       this.setColumnOptions('salesPerson', people.map((person) => ({ label: `${person.firstName} ${person.lastName}`, value: person._id })));
+      this.accountingManagers = people
+        .filter((person) => !person.isBlocked && !(person as { isDeleted?: boolean }).isDeleted && !!person._id)
+        .map((person) => ({ label: `${person.firstName ?? ''} ${person.lastName ?? ''}`.trim(), value: person._id as string }))
+        .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
     }));
     this.subscriptions.add(this._profileService.getDepartments().subscribe((departments) => {
       this.setColumnOptions('department', departments.map((department) => ({ label: department.departmentName, value: department._id })));
@@ -434,6 +441,7 @@ export class EnquiryListComponent implements OnInit, AfterViewInit, OnDestroy {
       { id: 'sendToPresale', label: 'Send to Presale', icon: 'send', quick: true, hidden: (row) => !['new', 'in review'].includes(String(row.status || '').toLowerCase()) || this.reassignDenied },
       { id: 'resendToPresale', label: 'Resend to Presale', icon: 'refresh', quick: true, hidden: (row) => !this.canResendToPresale(row) || this.reassignDenied },
       { id: 'convertToQuote', label: 'Convert to Quote', icon: 'check', quick: true, hidden: (row) => !this.canCreateQuote || !this.hasConvertibleStatus(row) || !this.isCreator(row) },
+      { id: 'changeManager', label: 'Change Accounting Manager', icon: 'transfer', hidden: (row) => ['Lost', 'Quoted', 'lost', 'quoted'].includes(row.status) || !this.isCreator(row) },
       { id: 'markLost', label: 'Mark Lost', icon: 'close', quick: true, variant: 'danger', hidden: (row) => ['Lost', 'Quoted', 'lost', 'quoted'].includes(row.status) || !this.isCreator(row) },
     ];
     // A lost enquiry is closed: no actions on the row, hover or menu, except reopening it or an admin deleting it.
@@ -444,14 +452,25 @@ export class EnquiryListComponent implements OnInit, AfterViewInit, OnDestroy {
       })),
       { id: 'reopen', label: 'Reopen', icon: 'refresh', variant: 'default' as const, hidden: (row: getEnquiry) => !this.isLost(row) || !this.isCreator(row) },
       { id: 'delete', label: 'Delete', icon: 'delete', variant: 'danger' as const, hidden: (row: getEnquiry) => !this.isLost(row) || !this.isAdmin },
-    ];
+    ].map((action) => ({
+      ...action,
+      // Raised for another accounting manager: the creator only sees the row, the manager works it.
+      hidden: (row: getEnquiry) => this.isCreatorOnlyView(row) || action.hidden(row),
+    }));
   }
 
   /** Only the person who created the enquiry (or its owner) works it; admins keep an override. */
   isCreator(row: any): boolean {
     if (this.editDenied) return false;
-    return this.isSuperAdmin || [row?.salesPerson?._id, row?.createdByUser?._id].includes(this.currentEmployeeId);
+    return this.isSuperAdmin || row?.salesPerson?._id === this.currentEmployeeId;
   }
+
+  /** The user raised this enquiry for another accounting manager: listed for them, but read-only with no actions. */
+  isCreatorOnlyView(row: any): boolean {
+    if (!this.currentEmployeeId || this.isSuperAdmin) return false;
+    return row?.createdByUser?._id === this.currentEmployeeId && row?.salesPerson?._id !== this.currentEmployeeId;
+  }
+
 
   isLost(row: getEnquiry): boolean {
     return String(row?.status || '').toLowerCase() === 'lost';
@@ -510,6 +529,7 @@ export class EnquiryListComponent implements OnInit, AfterViewInit, OnDestroy {
       case 'sendToPresale': this.onSendToPresale(row); break;
       case 'resendToPresale': this.onResendToPresale(row); break;
       case 'convertToQuote': this.convertToQuote(row); break;
+      case 'changeManager': this.changeAccountingManager(row); break;
       case 'markLost': this.markLost(row); break;
       case 'reopen': this.reopenEnquiry(row); break;
       case 'delete': this.deleteEnquiry(row); break;
@@ -580,7 +600,7 @@ export class EnquiryListComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   /** Only a Lost enquiry can be deleted (and only by an admin), so those are the only rows that get a checkbox. */
-  readonly canSelectEnquiryRow = (row: getEnquiry): boolean => this.isAdmin && this.isLost(row);
+  readonly canSelectEnquiryRow = (row: getEnquiry): boolean => this.isAdmin && this.isLost(row) && !this.isCreatorOnlyView(row);
   readonly bulkActions: DataGridBulkAction[] = [{ id: 'delete', label: 'Delete', variant: 'danger' }];
 
   async onBulkAction({ action, rows }: DataGridBulkActionEvent<getEnquiry>, grid: DataGridComponent<getEnquiry>): Promise<void> {
@@ -626,6 +646,26 @@ export class EnquiryListComponent implements OnInit, AfterViewInit, OnDestroy {
         this.toaster.success('Enquiry deleted');
       },
       error: () => this.toaster.error('Failed to delete enquiry'),
+    });
+  }
+
+  /** Hands the enquiry to another accounting manager; the current owner keeps a read-only view of it. */
+  async changeAccountingManager(row: getEnquiry): Promise<void> {
+    const currentId = (row as any).salesPerson?._id;
+    const options = this.accountingManagers.filter((o) => o.value !== currentId);
+    const result = await this.formPrompt.prompt({
+      title: 'Change accounting manager',
+      message: `${row.enquiryId ?? 'This enquiry'} is now with ${this.salesPersonName(row) || 'its current manager'}. The new manager takes over every action; the current one keeps a read-only view. Presale work is not affected.`,
+      confirmLabel: 'Change manager',
+      fields: [{ key: 'accountingManager', label: 'New accounting manager', type: 'select', required: true, options }],
+    });
+    if (!result?.['accountingManager']) return;
+    this._enquiryService.changeAccountingManager(row._id, result['accountingManager']).subscribe({
+      next: () => {
+        this.getEnquiries();
+        this.toaster.success('Accounting manager changed');
+      },
+      error: (err) => this.toaster.error(err?.error?.message || 'Failed to change accounting manager'),
     });
   }
 

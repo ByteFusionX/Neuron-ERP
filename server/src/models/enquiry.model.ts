@@ -11,6 +11,7 @@ interface Enquiry extends Document {
     department: Types.ObjectId;
     salesPerson: Types.ObjectId;
     createdByUser?: Types.ObjectId;
+    pastOwners?: Types.ObjectId[];
     title: String;
     source?: string;
     enquiryCategory?: string;
@@ -368,6 +369,8 @@ const enquirySchema = new Schema<Enquiry>({
         type: Schema.Types.ObjectId,
         ref: 'Employee'
     },
+    // Earlier accounting managers; they keep a read-only view after a handover.
+    pastOwners: [{ type: Schema.Types.ObjectId, ref: 'Employee' }],
     title: {
         type: String,
         required: true

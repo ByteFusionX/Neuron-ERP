@@ -63,9 +63,9 @@
                 <app-sf-field label="Estimated Cost" hint="Optional" [control]="enquiryForm.controls.estimatedCost">
                     <app-sf-currency formControlName="estimatedCost" placeholder="0.00"></app-sf-currency>
                 </app-sf-field>
-                <app-sf-field label="Assign Enquiry Owner" [hint]="isEdit ? '' : 'Optional — leave blank to assign it to yourself'" [control]="enquiryForm.controls.accountingManager">
-                    <app-sf-combobox [readonly]="isEdit" formControlName="accountingManager" clearable [options]="accountingManagerOptions"
-                        placeholder="Myself"></app-sf-combobox>
+                <app-sf-field label="Accounting Manager" [hint]="isEdit ? 'Leave blank to keep the current manager' : 'Optional — leave blank to assign it to yourself'" [control]="enquiryForm.controls.accountingManager">
+                    <app-sf-combobox formControlName="accountingManager" clearable [options]="accountingManagerOptions"
+                        [placeholder]="isEdit ? (enquiryOwnerName || 'Current manager') : 'Myself'"></app-sf-combobox>
                 </app-sf-field>
                 <app-sf-field label="Enquiry Date" [control]="enquiryForm.controls.date">
                     <app-sf-date [readonly]="isEdit" formControlName="date" [min]="earliestEnquiryDate" [max]="today" typeable displayFormat="dd/MM/yyyy"></app-sf-date>

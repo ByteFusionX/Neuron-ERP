@@ -10,7 +10,7 @@ export const isEnquiryEditableStatus = (status: any) => EDITABLE_STATUSES.includ
 const isAdminRole = (employee: any) => /^superadmin$/i.test(String(employee?.category?.role ?? ''));
 
 /**
- * Only the person who created the enquiry (its owner or the user who raised it for them) may work it; not even
+ * Only the enquiry's owner (its accounting manager) may work it; not even
  * their manager or an admin. superAdmin keeps an override so an enquiry is never stranded when its creator leaves.
  * Reads the enquiry id from the route, then falls back to the body.
  */
@@ -28,7 +28,8 @@ export const requireEnquiryCreator = (options: { editableStatusOnly?: boolean } 
 
       if (!isAdminRole(employee)) {
         const me = employee._id?.toString();
-        const isCreator = [enquiry.salesPerson, enquiry.createdByUser].some((id: any) => id && id.toString() === me);
+        // Only the owner (accounting manager) works it; a user who raised it for someone else keeps view access only.
+        const isCreator = !!enquiry.salesPerson && enquiry.salesPerson.toString() === me;
         if (!isCreator) {
           return res.status(403).json({ success: false, message: "Only the person who created this enquiry can change it" });
         }

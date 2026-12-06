@@ -37,6 +37,7 @@ import {
     markAsSeenReAssingedJob,
     updateEnquiryAttachments,
     updateEnquiryDetails,
+    changeEnquiryAccountingManager,
     removeEnquiryAttachment,
     findSimilarEnquiries,
     getEnquiryReport,
@@ -92,6 +93,7 @@ equiRouter.patch('/presales/:enquiryId/follow-up/schedule', requirePrivilege("as
 equiRouter.patch('/presales/:enquiryId/follow-up/complete', requirePrivilege("assignedJob"), completePresaleFollowUp);
 equiRouter.patch('/presales/:enquiryId/follow-up/cancel', requirePrivilege("assignedJob"), cancelPresaleFollowUp);
 equiRouter.patch('/presales/:enquiryId', requirePrivilege("assignedJob", "assign", undefined, STRICT), upload.fields([{ name: 'newPresaleFile' }]), assignPresale);
+equiRouter.patch('/:enquiryId/accounting-manager', requireUnlessDenied("enquiry", "edit"), requireEnquiryCreator(), changeEnquiryAccountingManager);
 equiRouter.patch('/:enquiryId/details', requireUnlessDenied("enquiry", "edit"), requireEnquiryCreator({ editableStatusOnly: true }), updateEnquiryDetails);
 equiRouter.patch('/:enquiryId/attachments', requireUnlessDenied("enquiry", "edit"), requireEnquiryCreator({ editableStatusOnly: true }), upload.array('files'), updateEnquiryAttachments);
 equiRouter.delete('/:enquiryId/attachments/:fileName', requireUnlessDenied("enquiry", "edit"), requireEnquiryCreator({ editableStatusOnly: true }), removeEnquiryAttachment);

@@ -636,6 +636,66 @@ export const updateEnquiryDetails = async (req: any, res: Response, next: NextFu
     }
 };
 
+/**
+ * Hands the enquiry to another accounting manager at any stage before it is quoted or lost (presales included).
+ * The new manager becomes the owner (salesPerson) and gets every action; the previous owner stays on as
+ * pastOwners, so it is still listed for them but read-only. Presale assignment is untouched.
+ */
+export const changeEnquiryAccountingManager = async (req: any, res: Response, next: NextFunction) => {
+    try {
+        const { enquiryId } = req.params;
+        const { accountingManager } = req.body || {};
+        if (!accountingManager || !ObjectId.isValid(accountingManager)) {
+            return res.status(400).json({ success: false, message: 'Pick the new accounting manager.' });
+        }
+        const enquiry: any = await enquiryModel.findById(enquiryId);
+        if (!enquiry || enquiry.isDeleted) return res.status(404).json({ success: false, message: 'Enquiry not found' });
+        if (['quoted', 'lost'].includes(String(enquiry.status || '').toLowerCase())) {
+            return res.status(400).json({ success: false, message: 'A quoted or lost enquiry can no longer change accounting manager.' });
+        }
+
+        const newOwner: any = await Employee.findById(accountingManager).select('_id firstName lastName isBlocked isDeleted');
+        if (!newOwner || newOwner.isBlocked || newOwner.isDeleted) {
+            return res.status(400).json({ success: false, message: 'That employee is not active.' });
+        }
+        const previousOwnerId = enquiry.salesPerson ? String(enquiry.salesPerson) : '';
+        const newOwnerId0 = String(newOwner._id);
+        if (previousOwnerId === String(newOwner._id)) {
+            return res.status(400).json({ success: false, message: 'This employee is already the accounting manager.' });
+        }
+        const previousOwner: any = previousOwnerId ? await Employee.findById(previousOwnerId).select('firstName lastName') : null;
+        const nameOf = (e: any) => `${e?.firstName || ''} ${e?.lastName || ''}`.trim() || 'Unknown';
+
+        enquiry.salesPerson = newOwner._id;
+        // The creator stays as is; every earlier owner keeps a read-only view of it.
+        if (previousOwnerId) enquiry.pastOwners = [...new Set([...(enquiry.pastOwners || []).map(String), previousOwnerId])].filter((id) => id !== newOwnerId0);
+        await enquiry.save();
+
+        await logEnquiryAudit(req, enquiry._id, 'transferred', `Accounting manager changed to ${nameOf(newOwner)}`,
+            [{ label: 'Accounting Manager', from: nameOf(previousOwner), to: nameOf(newOwner) }]);
+
+        const actor = await getEmployeeData(req.user);
+        const newOwnerId = String(newOwner._id);
+        await notifyByPrivilege(
+            {
+                type: 'Enquiry',
+                referenceModel: 'Enquiry',
+                title: 'Enquiry Handed to You',
+                message: `You are now the accounting manager for enquiry ${enquiry.enquiryId}.`,
+                sentBy: actor?._id?.toString() || previousOwnerId || newOwnerId,
+                referenceId: enquiry._id,
+                additionalData: { enquiryId: enquiry._id.toString() }
+            },
+            { privilegeKey: 'enquiry', checkFunction: (_privileges, employeeId) => employeeId === newOwnerId }
+        );
+
+        const updated = await enquiryModel.findById(enquiry._id).populate(['client', 'department', 'salesPerson', 'createdByUser']);
+        return res.status(200).json({ success: true, message: 'Accounting manager changed', data: updated });
+    } catch (error) {
+        next(error);
+    }
+};
+
 export const updateEnquiryAttachments = async (req: any, res: Response) => {
     try {
         const { enquiryId } = req.params;
@@ -862,17 +922,17 @@ export const getEnquiries = async (req: Request, res: Response, next: NextFuncti
 
         switch (access) {
             case 'created':
-                accessFilter = actingUserId ? { $or: [{ salesPerson: actingUserId }, { createdByUser: actingUserId }] } : {};
+                accessFilter = actingUserId ? { $or: [{ salesPerson: actingUserId }, { createdByUser: actingUserId }, { pastOwners: actingUserId }] } : {};
                 break;
             case 'reported':
                 accessFilter = actingUserId
-                    ? { $or: [{ salesPerson: { $in: reportedToUserIds } }, { createdByUser: actingUserId }] }
+                    ? { $or: [{ salesPerson: { $in: reportedToUserIds } }, { createdByUser: actingUserId }, { pastOwners: actingUserId }] }
                     : { salesPerson: { $in: reportedToUserIds } };
                 break;
             case 'createdAndReported':
                 if (actingUserId) reportedToUserIds.push(actingUserId);
                 accessFilter = actingUserId
-                    ? { $or: [{ salesPerson: { $in: reportedToUserIds } }, { createdByUser: actingUserId }] }
+                    ? { $or: [{ salesPerson: { $in: reportedToUserIds } }, { createdByUser: actingUserId }, { pastOwners: actingUserId }] }
                     : { salesPerson: { $in: reportedToUserIds } };
                 break;
 
@@ -949,7 +1009,7 @@ export const getEnquiries = async (req: Request, res: Response, next: NextFuncti
                     ],
                     mine: [
                         { $match: { status: { $nin: hiddenStatuses } } },
-                        { $match: actingUserId ? { $or: [{ salesPerson: actingUserId }, { createdByUser: actingUserId }] } : {} },
+                        { $match: actingUserId ? { $or: [{ salesPerson: actingUserId }, { createdByUser: actingUserId }, { pastOwners: actingUserId }] } : {} },
                         { $count: 'total' }
                     ],
                     overdue: [

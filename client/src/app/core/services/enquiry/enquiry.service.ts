@@ -74,6 +74,10 @@ export class EnquiryService {
     return this.http.patch<{ success: boolean; data: getEnquiry }>(`${this.api}/enquiry/${enquiryId}/details`, details)
   }
 
+  changeAccountingManager(enquiryId: string, accountingManager: string): Observable<{ success: boolean; data: getEnquiry }> {
+    return this.http.patch<{ success: boolean; data: getEnquiry }>(`${this.api}/enquiry/${enquiryId}/accounting-manager`, { accountingManager })
+  }
+
   updateEnquiryStatus(selectedEnquiry: { id: string, status: string, lostReason?: string, competitorName?: string, competitorPriceGap?: string }): Observable<{ update: getEnquiry, quoteId: string | undefined, pendingApproval?: boolean }> {
     return this.http.put<{ update: getEnquiry, quoteId: string | undefined, pendingApproval?: boolean }>(`${this.api}/enquiry/update`, selectedEnquiry)
   }

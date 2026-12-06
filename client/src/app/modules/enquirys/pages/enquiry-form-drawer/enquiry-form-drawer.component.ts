@@ -151,12 +151,14 @@ export class EnquiryFormDrawerComponent implements OnChanges, OnDestroy {
       source: e.source ?? null,
       enquiryCategory: e.enquiryCategory ?? null,
       estimatedCost: e.estimatedCost ?? null,
-      accountingManager: id(e.salesPerson),
+      // Starts empty in edit; the placeholder shows the current manager. Pick someone to hand over.
+      accountingManager: null,
       priority: e.priority || 'Normal',
       requirement: e.requirement || '',
       date: String(e.date || '').slice(0, 10),
       nextFollowUpDate: String(e.nextFollowUpDate || '').slice(0, 10),
     }, { emitEvent: false });
+    this.keepCurrentManagerOption();
     this.enquiryForm.markAsPristine();
   }
 
@@ -202,7 +204,8 @@ export class EnquiryFormDrawerComponent implements OnChanges, OnDestroy {
     const employee$ = this.employeeService.employeeData$.pipe(filter((e) => !!e?._id), take(1), shareReplay(1));
     this.subscriptions.add(
       employee$.subscribe((e) => {
-        this.salesPersonName = `${e!.firstName} ${e!.lastName}`;
+        // When editing, the owner shown is the enquiry's own, not the signed-in user.
+        if (!this.isEdit) this.salesPersonName = `${e!.firstName} ${e!.lastName}`;
         this.salesPersonId = e!._id as string;
       })
     );
@@ -216,12 +219,26 @@ export class EnquiryFormDrawerComponent implements OnChanges, OnDestroy {
     );
     this.subscriptions.add(
       this.employeeService.getAllEmployees().subscribe((employees: getEmployee[]) => {
-        this.accountingManagerOptions = employees.map((employee) => ({
-          label: `${employee.firstName} ${employee.lastName}`.trim(),
-          value: employee._id,
-        })).filter((option): option is SfOption => !!option.value);
+        this.accountingManagerOptions = employees
+          .filter((employee) => !employee.isBlocked && !(employee as { isDeleted?: boolean }).isDeleted)
+          .map((employee) => ({
+            label: `${employee.firstName ?? ''} ${employee.lastName ?? ''}`.trim(),
+            value: employee._id,
+          }))
+          .filter((option): option is SfOption => !!option.value)
+          .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
+        this.keepCurrentManagerOption();
       })
     );
+  }
+
+  /** The enquiry's current manager stays pickable even if they are blocked or not in the loaded list. */
+  private keepCurrentManagerOption(): void {
+    const sp = this.enquiry?.salesPerson as any;
+    const spId = sp && typeof sp === 'object' ? sp._id : sp;
+    if (!spId || this.accountingManagerOptions.some((o) => o.value === spId)) return;
+    const label = sp && typeof sp === 'object' ? `${sp.firstName ?? ''} ${sp.lastName ?? ''}`.trim() : this.salesPersonName;
+    this.accountingManagerOptions = [{ label: label || 'Current manager', value: spId }, ...this.accountingManagerOptions];
   }
 
   private loadCustomers(selectedCustomerId?: string): void {
@@ -429,6 +446,8 @@ export class EnquiryFormDrawerComponent implements OnChanges, OnDestroy {
       return;
     }
     const v = this.enquiryForm.getRawValue();
+    const currentManager = (this.enquiry.salesPerson as any)?._id ?? this.enquiry.salesPerson ?? null;
+    const newManager = v.accountingManager && v.accountingManager !== currentManager ? v.accountingManager : null;
     this.saving = true;
     this.subscriptions.add(
       this.enquiryService.updateEnquiryDetails(this.enquiry._id, {
@@ -447,6 +466,8 @@ export class EnquiryFormDrawerComponent implements OnChanges, OnDestroy {
           files.forEach((file) => formData.append('files', file as Blob));
           return this.enquiryService.updateEnquiryAttachments(this.enquiry!._id, formData);
         }),
+        // Handing over last: after it the signed-in user may no longer own the enquiry.
+        switchMap(() => newManager ? this.enquiryService.changeAccountingManager(this.enquiry!._id, newManager) : of(null)),
       ).subscribe({
         next: () => {
           this.saving = false;
