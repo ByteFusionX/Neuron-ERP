@@ -42,7 +42,7 @@ export const DownloadFile = async (
         res.setHeader("Content-Type", resolveContentType(fileName, response.headers.get("content-type")));
         res.setHeader(
             "Content-Disposition",
-            `attachment; filename="${fileName}"`
+            contentDisposition("attachment", fileName)
         );
         // Stream the file from S3 to the client
         response.body.pipe(res);
@@ -51,6 +51,14 @@ export const DownloadFile = async (
         next(error);
     }
 };
+
+// Header values must be Latin-1, so non-ASCII names (e.g. Arabic) crash setHeader.
+// Send an ASCII fallback plus the RFC 5987 UTF-8 form that browsers prefer.
+function contentDisposition(type: "inline" | "attachment", name: string): string {
+    const ascii = name.replace(/[^\x20-\x7E]/g, "_").replace(/["\\]/g, "_");
+    const encoded = encodeURIComponent(name).replace(/['()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
+    return `${type}; filename="${ascii}"; filename*=UTF-8''${encoded}`;
+}
 
 export const fetchFile = async (
     req: Request,
@@ -81,7 +89,7 @@ export const fetchFile = async (
         res.setHeader("Content-Type", resolveContentType(filename, response.headers.get("content-type")));
         res.setHeader(
             "Content-Disposition",
-            `inline; filename="${filename}"`
+            contentDisposition("inline", filename)
         );
         response.body.pipe(res);
     } catch (error) {
