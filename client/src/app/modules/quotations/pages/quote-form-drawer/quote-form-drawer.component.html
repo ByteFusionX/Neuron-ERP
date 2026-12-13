@@ -36,7 +36,7 @@
 
     <!-- Line items are autosaved too; `restore()` only patches values, so `restored` hands the items back to item-entry. -->
     <form id="quote-form" [formGroup]="quoteForm" sfDraft="quotation-list-create" #draftRef="sfDraft"
-        [sfDraftDisabled]="isEdit" (restored)="onDraftRestored($event)" (ngSubmit)="submit()" novalidate>
+        [sfDraftDisabled]="isEdit" [sfDraftExclude]="draftExclude" (restored)="onDraftRestored($event)" (ngSubmit)="submit()" novalidate>
 
         <!-- Inside the form on purpose: `draft.pending` is only set once the directive's
              ngOnInit has run, which is after anything checked ahead of the form element. -->
@@ -100,7 +100,8 @@
                 (currencyChange)="quoteForm.controls.currency.setValue($event); quoteForm.controls.currency.markAsDirty()"
                 [previousJobItemsCount]="previousJobItemsCount"
                 (totals)="onItemTotals($event)" (previousJobsClicked)="openPreviousJobsModal()"
-                (createProductRequested)="openCreateProduct($event)" [allowEditProduct]="true" (editProductRequested)="openEditProduct($event)"></app-item-entry>
+                (createProductRequested)="openCreateProduct($event)" [allowEditProduct]="true" (editProductRequested)="openEditProduct($event)"
+                [allowExcelImport]="true" [excelToolbar]="false" excelFileName="quotation-items" (excelMetaImported)="onExcelImported()"></app-item-entry>
         </div>
 
         <!-- Step 3 — notes & terms --------------------------------------------------------- -->
@@ -152,6 +153,8 @@
                 <app-action-button *ngIf="itemEntry.optionalItemsEnabled" variant="secondary" (click)="itemEntry.addItemAndJump(true)">
                     <ng-icon name="heroPlus" class="h-3.5 w-3.5"></ng-icon> Add optional item
                 </app-action-button>
+                <app-action-button variant="secondary" icon="download" (click)="itemEntry.exportExcel()" title="Download the entered items as an Excel sheet in the import format">Export Excel</app-action-button>
+                <app-action-button variant="secondary" icon="upload" [disabled]="itemEntry.excelBusy" (click)="itemEntry.pickExcelFile()" title="Add lines from a filled-in Excel template, one per row">Import Excel</app-action-button>
             </ng-container>
         </div>
         <span *ngIf="stepAttempted && !isStepValid(step)" class="text-xs text-red-600 dark:text-red-400">Fix the highlighted fields</span>

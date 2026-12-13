@@ -388,6 +388,13 @@ export class QuoteFormDrawerComponent implements OnChanges, OnDestroy {
     this.quoteForm.markAsUntouched();
   }
 
+  /** Keys left out of the Create-mode draft. Lines are dropped once a sheet is imported: serializing hundreds of them on every typing pause made the grid lag. */
+  draftExclude: string[] = [];
+
+  onExcelImported(): void {
+    if (!this.draftExclude.includes('optionalItems')) this.draftExclude = ['optionalItems'];
+  }
+
   /** `patchValue` can't create the item controls, so the restored lines are fed to item-entry as a seed. */
   onDraftRestored(value: Record<string, any>): void {
     const items = value['optionalItems'];
@@ -423,6 +430,7 @@ export class QuoteFormDrawerComponent implements OnChanges, OnDestroy {
     this.lastFetchedClientId = null;
     // The items component owns the array's shape, so let it rebuild the blank option.
     this.itemEntry ? this.itemEntry.reset() : this.optionalItems.clear();
+    this.draftExclude = [];
     this.quoteForm.reset({
       client: null, attention: null, date: this.todayIso(), quotedDate: this.todayIso(), department: null, departments: [], subject: '',
       currency: DEFAULT_CURRENCY, quoteCompany: null, closingDate: '', customerNote: '', termsAndCondition: '',

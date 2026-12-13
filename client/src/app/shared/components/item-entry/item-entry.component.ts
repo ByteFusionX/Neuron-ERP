@@ -733,7 +733,7 @@ export class ItemEntryComponent implements OnInit, OnChanges, DoCheck, OnDestroy
     if (this.seedOptionalItems?.length && !alreadyFilled) this.patchOptions(this.seedOptionalItems);
     else if (!this.optionalItems.length) this.addOption();
 
-    this.subs.add(this.optionalItems.valueChanges.subscribe(() => { this.resetPass(); this.captureDiscountEdit(); this.emitTotals(); }));
+    this.subs.add(this.optionalItems.valueChanges.subscribe(() => { if (this.batching) return; this.resetPass(); this.captureDiscountEdit(); this.emitTotals(); }));
     this.syncPurchaseDiscount();
 
     if (!this.isDeal) {
@@ -1946,6 +1946,9 @@ export class ItemEntryComponent implements OnInit, OnChanges, DoCheck, OnDestroy
     if (!items?.length) return;
     const i = this.selectedOption ?? 0;
 
+    // Every write below fires optionalItems.valueChanges; without this each one re-walks every line for the totals (O(n²) on a big import).
+    this.batching = true;
+    try {
     items.forEach((item) => {
       const itemsArray = this.itemsAt(i);
       const first = itemsArray.length ? (itemsArray.at(0) as FormGroup) : null;
@@ -1965,9 +1968,16 @@ export class ItemEntryComponent implements OnInit, OnChanges, DoCheck, OnDestroy
         this.writeDetail(details.at(index) as FormGroup, d);
       });
     });
+    } finally {
+      this.batching = false;
+    }
 
+    this.resetPass();
     this.emitTotals();
   }
+
+  /** True while addItems fills many lines, so the per-change totals pass waits for the one at the end. */
+  private batching = false;
 
   /**
    * Adds catalogue products as lines (from the command palette): each goes under the item named after
