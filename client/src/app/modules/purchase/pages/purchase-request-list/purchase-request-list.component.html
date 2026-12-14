@@ -50,7 +50,8 @@
         </ng-template>
 
         <ng-template #detailFooterLeftTemplate let-row let-tab="tab">
-            <ng-container *ngIf="activeViewId !== 'new'" [ngSwitch]="tab">
+            <span *ngIf="jobHeld(row)" class="inline-flex items-center rounded-md bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-700 ring-1 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-300 dark:ring-amber-500/30" [title]="row.holdReason || row.jobId?.holdReason || 'The job is on hold.'">Job on hold: actions locked</span>
+            <ng-container *ngIf="activeViewId !== 'new' && !jobHeld(row)" [ngSwitch]="tab">
                 <ng-container *ngSwitchCase="'followups'">
                     <app-action-button *ngIf="followUpView(row).open" variant="outline" (click)="onScheduleFollowUp(row)">Reschedule</app-action-button>
                     <app-action-button variant="outline" (click)="onLogFollowUp(row)">{{ followUpView(row).open ? 'Mark done' : 'Add follow-up' }}</app-action-button>
@@ -69,7 +70,7 @@
 
         <ng-template #detailTemplate let-row let-tab="tab">
             <ng-container [ngSwitch]="tab">
-                <app-follow-up-panel *ngSwitchCase="'followups'" subject="purchase request" [view]="followUpView(row)" [readonly]="activeViewId === 'new'" (cancel)="onCancelFollowUp(row)"></app-follow-up-panel>
+                <app-follow-up-panel *ngSwitchCase="'followups'" subject="purchase request" [view]="followUpView(row)" [readonly]="activeViewId === 'new' || jobHeld(row)" (cancel)="onCancelFollowUp(row)"></app-follow-up-panel>
         <app-detail-task-list *ngSwitchCase="'events'"
           [items]="eventItems((eventsFor(row) | async) ?? [])"
           defaultFilter="event"

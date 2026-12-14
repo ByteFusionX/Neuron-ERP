@@ -235,6 +235,16 @@ export class ViewPurchaseComponent {
     return this.purchase?.sourceType === 'manual';
   }
 
+  /** The PR's job is On Hold (by hand or by a deal revoke): the page is view-only until it resumes. */
+  get jobHeld(): boolean {
+    const job = (this.purchase as any)?.jobId;
+    return !!job && typeof job === 'object' && (!!job.preRevokeStatus || job.allocateStatus === 'On Hold');
+  }
+
+  get jobHoldReason(): string {
+    return (this.purchase as any)?.jobId?.holdReason || 'The job is on hold.';
+  }
+
   get dealId(): string | null {
     return (this.purchase as any)?.jobId?.quoteId?.dealData?.dealId || null;
   }

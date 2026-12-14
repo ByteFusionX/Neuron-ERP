@@ -53,6 +53,8 @@
     <ng-container headerActions *ngIf="purchase as p">
       <app-action-button variant="outline" *ngIf="(p.status === 'Rejected' || p.status === 'Revoked') && p.rejectedReason?.length" (click)="showStatusHistory()" icon="view">View reason</app-action-button>
       <app-action-button variant="outline" *ngIf="purchaseId !== 'none' && (p.status === 'Pending' || p.status === 'Approved')" (click)="viewDrawerOpen = true" icon="view">View PR</app-action-button>
+      <span *ngIf="jobHeld" class="inline-flex items-center gap-1.5 rounded-md bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-700 ring-1 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-300 dark:ring-amber-500/30" [title]="jobHoldReason">Job on hold: actions locked</span>
+      <ng-container *ngIf="!jobHeld">
       <app-action-button variant="outline" *ngIf="purchaseId !== 'none' && p.status === 'Approved'" (click)="posDrawerOpen = true" icon="send">POs</app-action-button>
       <ng-container *ngIf="p.status === 'Pending' && !isManual">
         <app-action-button variant="outline" *ngIf="hasNewItemsToMerge()" [disabled]="isMerging" (click)="onMergeItems()" icon="plus">
@@ -67,6 +69,7 @@
       <ng-container *ngIf="p.status === 'Pending' && canApproveOrReject()">
         <app-action-button variant="outline" [disabled]="isRejecting" (click)="onReject()" icon="withdraw">{{ isRejecting ? 'Rejecting…' : 'Reject' }}</app-action-button>
         <app-action-button variant="primary" [disabled]="isApproving" (click)="onApprove()" icon="check">{{ isApproving ? 'Approving…' : 'Approve' }}</app-action-button>
+      </ng-container>
       </ng-container>
     </ng-container>
 

@@ -405,8 +405,11 @@ export class TechnicalProjectComponent implements OnInit, OnDestroy {
     const workRow = () => this.activeViewId !== 'newProject' && this.activeViewId !== 'materials';
     const mayUpdate = (r: any) => workRow() && (r.assignedTo?._id === this.userId || this.canAssign);
     const current = (r: any) => r.projectStatus || r.status;
-    // A job on hold from a deal revoke is view-only: no assigning or status changes until the deal is re-approved.
-    const held = (r: any) => !!(this.activeViewId === 'newProject' ? r?.preRevokeStatus : r?.jobId?.preRevokeStatus);
+    // A job on hold (set by hand or by a deal revoke) is view-only: no assigning or status changes until it resumes.
+    const held = (r: any) => {
+      const job = this.activeViewId === 'newProject' ? r : r?.jobId;
+      return !!job?.preRevokeStatus || job?.allocateStatus === 'On Hold';
+    };
     const mayChange = (r: any) => mayUpdate(r) && !held(r);
     this.rowActions = [
       { id: 'assignEngineer', label: 'Assign to Engineer', icon: 'user', quick: true, panel: true, hidden: (r) => only('newProject')() || held(r) },

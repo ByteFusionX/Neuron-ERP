@@ -307,6 +307,7 @@ export class PurchaseRequestListComponent {
 
   /** Drafts and rejected requests go back to be fixed. */
   canEdit(r: any): boolean {
+    if (this.jobHeld(r)) return false;
     return r.status === 'Rejected' || r.status === 'Revoked' || r.status === 'In Progress' || (r.status === 'New' && this.hasItems(r));
   }
 
@@ -384,11 +385,19 @@ export class PurchaseRequestListComponent {
 
   /** A New request is an allocated job with no PR yet; its buyer creates the PR from it. */
   canCreateFromJob(r: any): boolean {
-    return r.status === 'New' && !r.revokeHeld && !this.hasItems(r) && !!this.jobIdOf(r) && (this.activeViewId === 'new' || this.isMine(r) || this.isSuperAdmin);
+    return r.status === 'New' && !this.jobHeld(r) && !this.hasItems(r) && !!this.jobIdOf(r) && (this.activeViewId === 'new' || this.isMine(r) || this.isSuperAdmin);
+  }
+
+  /** The row's job is On Hold (by hand or by a deal revoke): the row is view-only until it resumes. */
+  jobHeld(r: any): boolean {
+    if (this.activeViewId === 'new') return !!r?.revokeHeld;
+    const job = r?.jobId;
+    return !!job && typeof job === 'object' && (!!job.preRevokeStatus || job.allocateStatus === 'On Hold');
   }
 
   // Each action shows only where it applies, so a row never lists buttons it cannot use.
   private buildRowActions(): void {
+    const held = (r: any) => this.jobHeld(r);
     this.rowActions = [
       { id: 'followUp', label: 'Follow-ups', icon: 'chat', hidden: () => this.activeViewId === 'new' },
       { id: 'view', label: 'View PR', icon: 'eye', quick: true, hidden: () => this.activeViewId === 'new' },
@@ -396,19 +405,19 @@ export class PurchaseRequestListComponent {
       { id: 'edit', label: 'Edit', icon: 'pencil', quick: true, hidden: (r) => !this.canEdit(r) },
       { id: 'createPr', label: 'Create PR', icon: 'plus', quick: true, hidden: (r) => !this.canCreateFromJob(r) },
       { id: 'viewDetails', label: 'View details', icon: 'files', quick: true, hidden: (r) => r.status !== 'Pending' },
-      { id: 'sendApproval', label: 'Send for approval', icon: 'send', quick: true, hidden: (r) => !['New', 'In Progress'].includes(r.status) || !this.hasItems(r) || !this.allAwarded(r) },
+      { id: 'sendApproval', label: 'Send for approval', icon: 'send', quick: true, hidden: (r) => !['New', 'In Progress'].includes(r.status) || !this.hasItems(r) || !this.allAwarded(r) || held(r) },
       // The PR drawer's POs step: one card per awarded supplier with Create PO / Place order.
-      { id: 'pos', label: 'POs', icon: 'files', quick: true, hidden: (r) => !this.isFullyApproved(r) },
+      { id: 'pos', label: 'POs', icon: 'files', quick: true, hidden: (r) => !this.isFullyApproved(r) || held(r) },
       {
         id: 'approve', label: 'Approve', icon: 'check', quick: true,
-        hidden: (r) => !this.canDecide(r),
+        hidden: (r) => !this.canDecide(r) || held(r),
       },
       {
         id: 'reject', label: 'Reject', icon: 'close', quick: true,
-        hidden: (r) => !this.canDecide(r),
+        hidden: (r) => !this.canDecide(r) || held(r),
       },
-      { id: 'revoke', label: 'Revoke', icon: 'close', quick: true, variant: 'danger', hidden: (r) => r.status !== 'Approved' || !this.canApprovePR },
-      { id: 'resetWorkflow', label: 'Reset Workflow', icon: 'refresh', hidden: (r) => r.status !== 'Pending' || !this.isSuperAdmin },
+      { id: 'revoke', label: 'Revoke', icon: 'close', quick: true, variant: 'danger', hidden: (r) => r.status !== 'Approved' || !this.canApprovePR || held(r) },
+      { id: 'resetWorkflow', label: 'Reset Workflow', icon: 'refresh', hidden: (r) => r.status !== 'Pending' || !this.isSuperAdmin || held(r) },
     ];
   }
 
