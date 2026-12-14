@@ -1,5 +1,5 @@
 import { NextFunction, Request, Response } from "express";
-import jobModel, { allocateStatus, allocateType, isRevokeHeld, REVOKE_HOLD_MESSAGE } from "../models/job.model"
+import jobModel, { allocateStatus, allocateType, closedJobIds, isRevokeHeld, REVOKE_HOLD_MESSAGE } from "../models/job.model"
 import employeeModel from "../models/employee.model";
 import { issueDocNo } from "../services/docNumber.service";
 import technicalModel from "../models/technical.model";
@@ -412,6 +412,8 @@ export const getProjects = async (req: Request, res: Response, next: NextFunctio
          : {};
 
       const pipeline: any[] = [
+         // Completed, Lost and duplicate jobs drop out of every Projects tab.
+         { $match: { jobId: { $nin: await closedJobIds() } } },
          {
             $lookup: {
                from: "jobs",
@@ -3993,6 +3995,7 @@ export const getWorkProjects = async (req: Request, res: Response, next: NextFun
          : {};
 
       const pipeline: any[] = [
+         { $match: { jobId: { $nin: await closedJobIds() } } },
          { $lookup: { from: "jobs", localField: "jobId", foreignField: "_id", as: "jobId" } },
          { $unwind: { path: "$jobId", preserveNullAndEmptyArrays: true } },
          ...SALES_PERSON_STAGES,

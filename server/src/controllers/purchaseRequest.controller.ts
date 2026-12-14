@@ -2,7 +2,7 @@ import { cancelInBlock, completeInBlock, followUpActor, followUpViewFilter, read
 import { NextFunction, Request, Response } from "express";
 import { PurchaseRequestStatus } from "../models/purchaseRequest.model";
 import PurchaseRequest from '../models/purchaseRequest.model'
-import jobModel, { allocateStatus, isRevokeHeld, REVOKE_HOLD_MESSAGE } from "../models/job.model";
+import jobModel, { allocateStatus, allocateType, closedJobIds, isRevokeHeld, REVOKE_HOLD_MESSAGE } from "../models/job.model";
 import supplierModel from "../models/supplier.model";
 import Quotation from "../models/quotation.model";
 import { buildGridFilterMatch, GridFieldMap } from "../common/utils/grid-query";
@@ -238,10 +238,19 @@ const getNewTabJobs = async (employeeId: any, isSuperAdmin: boolean, searchText:
     const withPr: any[] = await PurchaseRequest.distinct('jobId', { isDeleted: false, jobId: { $exists: true, $ne: null } });
     const jobs: any[] = await jobModel.find({
         isDeleted: { $ne: true },
-        // A super admin oversees every job allocated to any buyer, in any status; everyone else sees only their own open ones.
+        // Every open distribution job, whatever its job status: the tab follows the PR (none yet), not the job.
+        // Closed (Completed / Lost) and duplicate jobs never need a PR.
+        // Jobs allocated before the scope flags existed only carry the legacy type.
+        $or: [
+            { productDistribution: true },
+            { allocateType: { $in: [allocateType.SupplyOnly, allocateType.ProjectWithSupply] } },
+        ],
+        allocateStatus: { $nin: [allocateStatus.Completed, allocateStatus.Lost] },
+        isDuplicate: { $ne: true },
+        // A super admin oversees every buyer's jobs; everyone else sees only the ones allocated to them.
         ...(isSuperAdmin
             ? { procurementPerson: { $exists: true, $ne: null } }
-            : { productDistribution: true, allocateStatus: { $in: [allocateStatus.OpenToWork, allocateStatus.Pending] }, procurementPerson: new ObjectId(String(employeeId)) }),
+            : { procurementPerson: new ObjectId(String(employeeId)) }),
         _id: { $nin: withPr },
     }).populate({
         path: 'quoteId',
@@ -285,9 +294,9 @@ const getNewTabJobs = async (employeeId: any, isSuperAdmin: boolean, searchText:
             _id: job._id,
             // Job Sheet list columns, so the New tab reads like the job list it comes from.
             jobStatus: job.status,
-            // Held by a deal revoke: the row stays visible but no PR can be created from it.
-            revokeHeld: !!job.preRevokeStatus,
-            holdReason: job.preRevokeStatus ? job.holdReason : undefined,
+            // On hold (by hand or by a deal revoke): the row stays visible but no PR can be created from it.
+            revokeHeld: !!job.preRevokeStatus || job.allocateStatus === allocateStatus.OnHold,
+            holdReason: job.preRevokeStatus || job.allocateStatus === allocateStatus.OnHold ? job.holdReason : undefined,
             description: job.quoteId?.subject,
             lpoValue: lpoValueOf(job.quoteId),
             salesPerson: fullName(job.quoteId?.createdBy),
@@ -852,6 +861,8 @@ export const getPurchaseRequests = async (req: Request, res: Response, next: Nex
         const matchStage: any = {
             ...followUpViewFilter('followUp.nextFollowUpDate', followUpView),
             isDeleted: false,
+            // Completed, Lost and duplicate jobs drop out of every PR tab.
+            jobId: { $nin: await closedJobIds() },
             ...accessFilter
         };
 
@@ -1302,12 +1313,13 @@ export const getPurchaseRequestCounts = async (req: Request, res: Response, next
             : {};
         const isSuperAdmin = String(employee.category?.role).toLowerCase() === 'superadmin';
 
+        const closedIds = await closedJobIds();
         const countView = async (view: any): Promise<number> => {
             if (view.allocation === 'new') {
                 return (await getNewTabJobs(employee._id, isSuperAdmin, searchText, 1, 1)).total;
             }
 
-            const matchStage: any = { isDeleted: false, ...accessFilter, ...followUpViewFilter('followUp.nextFollowUpDate', view.followUpView) };
+            const matchStage: any = { isDeleted: false, jobId: { $nin: closedIds }, ...accessFilter, ...followUpViewFilter('followUp.nextFollowUpDate', view.followUpView) };
             matchStage.status = Array.isArray(view.status) ? { $in: view.status } : view.status;
             if (view.sourceType === 'manual') matchStage.sourceType = 'manual';
             else if (view.sourceType === 'job') matchStage.sourceType = { $ne: 'manual' };

@@ -1553,7 +1553,16 @@ export const getUnassignedProjectAndAMCJobs = async (req: Request, res: Response
             {
                 $match: {
                     isDeleted: { $ne: true },
-                    allocateType: { $in: [allocateType.ProjectWithSupply, allocateType.ProjectsWithOutSupply, allocateType.AMC] },
+                    // Listed by project scope and project assignment (none yet), not by the shared job allocate status.
+                    // Scope flags first: product distribution + AMC derives as Supply Only, so the legacy type alone misses it.
+                    $or: [
+                        { projectInstallation: true },
+                        { amc: true },
+                        { allocateType: { $in: [allocateType.ProjectWithSupply, allocateType.ProjectsWithOutSupply, allocateType.AMC] } },
+                    ],
+                    // Closed (Completed / Lost) and duplicate jobs never need a project.
+                    allocateStatus: { $nin: [allocateStatus.Completed, allocateStatus.Lost] },
+                    isDuplicate: { $ne: true },
                     _id: { $nin: technicalJobIds }
                 }
             },

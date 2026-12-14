@@ -129,4 +129,10 @@ const jobSchema = new Schema<Job>({
     preRevokeAllocateStatus: { type: String },
 });
 
-export default model<Job>("Job", jobSchema);
+const JobModel = model<Job>("Job", jobSchema);
+
+/** Jobs whose rows no PR or Projects table lists: Completed, Lost or marked duplicate. */
+export const closedJobIds = async () =>
+    JobModel.find({ $or: [{ allocateStatus: { $in: [allocateStatus.Completed, allocateStatus.Lost] } }, { isDuplicate: true }] }).distinct('_id');
+
+export default JobModel;
