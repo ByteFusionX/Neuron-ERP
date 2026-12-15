@@ -1255,6 +1255,20 @@ const NEW_PRESALE_TAB_STATUSES: Record<string, string[]> = {
 /** Sent back to presales after a rejection: status 'revision' with preSale.status still 'returned'. */
 const RESENT_MATCH = { status: 'revision', 'preSale.status': 'returned' };
 
+/**
+ * A quoted enquiry leaves the presale worklist only while presale work on it is unfinished. Once presale is done
+ * (completed/approved, rejected or cancelled) or holds an estimation, it stays listed under its presale status even
+ * after sales converted it into a quote. Quote-origin update requests always stay.
+ */
+const PRESALE_QUOTED_LISTED = {
+    $or: [
+        { status: { $nin: ['Quoted', 'quoted'] } },
+        { 'preSale.origin': 'quote' },
+        { 'preSale.status': { $in: ['approved', 'completed', 'rejected', 'cancelled'] } },
+        { 'preSale.estimations.optionalItems': { $exists: true, $not: { $size: 0 } } },
+    ],
+};
+
 /** Excludes jobs that were returned to sales and have not been resent. */
 const NOT_WITH_SALES = { $nor: [{ 'preSale.status': 'returned', status: { $ne: 'revision' } }] };
 
@@ -1320,7 +1334,7 @@ export const presaleTabCounts = async (req: Request, res: Response, next: NextFu
         const scope: any = {
             isDeleted: { $ne: true },
             ...NOT_WITH_SALES,
-            $and: [{ $or: [{ status: { $nin: ['Quoted', 'quoted'] } }, { 'preSale.origin': 'quote' }] }, { $or: [{ 'preSale.presalePerson': { $exists: true, $ne: null } }, { reAssigned: { $exists: true, $ne: null } }, { status: { $in: ['Sent to Presales', 'in presales', 'revision'] } }, { 'preSale.origin': 'quote', 'preSale.status': 'new' }] }],
+            $and: [PRESALE_QUOTED_LISTED, { $or: [{ 'preSale.presalePerson': { $exists: true, $ne: null } }, { reAssigned: { $exists: true, $ne: null } }, { status: { $in: ['Sent to Presales', 'in presales', 'revision'] } }, { 'preSale.origin': 'quote', 'preSale.status': 'new' }] }],
         };
         const entries = await Promise.all(Object.keys(PRESALE_TAB_STATUSES).map(async (key) => {
             // The unassigned New pool is only for people who assign; everyone else is limited to their own jobs.
@@ -1349,19 +1363,26 @@ export const presaleTabCounts = async (req: Request, res: Response, next: NextFu
 /** Presale report: counts per tab, per engineer and per department, plus the jobs that have waited longest. */
 export const getPresaleReport = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        const { department, presale, fromDate, toDate } = req.body;
+        const { department, presale, customer, salesPerson, fromDate, toDate } = req.body;
         const { access, scopeIds } = await presaleViewScope(req);
         const match: any = {
             isDeleted: { $ne: true },
             ...NOT_WITH_SALES,
-            $and: [{ $or: [{ status: { $nin: ['Quoted', 'quoted'] } }, { 'preSale.origin': 'quote' }] }, { $or: [{ 'preSale.presalePerson': { $exists: true, $ne: null } }, { reAssigned: { $exists: true, $ne: null } }, { status: { $in: ['Sent to Presales', 'in presales', 'revision'] } }, { 'preSale.origin': 'quote', 'preSale.status': 'new' }] }],
+            $and: [PRESALE_QUOTED_LISTED, { $or: [{ 'preSale.presalePerson': { $exists: true, $ne: null } }, { reAssigned: { $exists: true, $ne: null } }, { status: { $in: ['Sent to Presales', 'in presales', 'revision'] } }, { 'preSale.origin': 'quote', 'preSale.status': 'new' }] }],
         };
         const departmentMatch = reportMatch(reportIds(department), req.body.departmentNot);
         if (departmentMatch) match.department = departmentMatch;
+        const customerMatch = reportMatch(reportIds(customer), req.body.customerNot);
+        if (customerMatch) match.client = customerMatch;
+        const salesPersonMatch = reportMatch(reportIds(salesPerson), req.body.salesPersonNot);
+        if (salesPersonMatch) match.salesPerson = salesPersonMatch;
+        // Same date as the list's Sent Date column (sent to presale), falling back to the enquiry date.
         const dateFilter: Record<string, Date> = {};
         if (fromDate) dateFilter.$gte = new Date(fromDate);
         if (toDate) { const end = new Date(toDate); end.setDate(end.getDate() + 1); dateFilter.$lt = end; }
-        if (Object.keys(dateFilter).length) match.date = dateFilter;
+        if (Object.keys(dateFilter).length) {
+            match.$and.push({ $or: [{ 'preSale.createdDate': dateFilter }, { 'preSale.createdDate': { $exists: false }, date: dateFilter }] });
+        }
         if (access === 'assigned') {
             match.$and.push({ $or: [{ 'preSale.presalePerson': { $in: scopeIds } }, { reAssigned: { $in: scopeIds } }] });
         } else if (reportIds(presale).length) {
@@ -1520,11 +1541,11 @@ export const cancelPresaleFollowUp = async (req: Request, res: Response, next: N
 /** Grid column key -> field, available after the presale joined lookups. */
 const PRESALE_GRID_FIELDS: GridFieldMap = {
     enqId: { path: 'enquiryId' },
-    customerName: { path: 'client.companyName' },
+    customerName: { path: 'client._id', type: 'id' },
     description: { path: 'title' },
-    assignedBy: { path: '_salesPersonName' },
-    assignedTo: { path: '_assigneeName' },
-    department: { path: 'department.departmentName' },
+    assignedBy: { path: 'salesPerson._id', type: 'id' },
+    assignedTo: { path: '_assigneeId', type: 'id' },
+    department: { path: 'department._id', type: 'id' },
     sentToPresale: { path: 'preSale.createdDate', type: 'date' },
     nextFollowUp: { path: 'preSale.followUp.nextFollowUpDate', type: 'date' },
     status: { path: '_displayStatus' },
@@ -1540,6 +1561,7 @@ const presaleGridNameStages: PipelineStage[] = [
     {
         $addFields: {
             _salesPersonName: { $let: { vars: { p: { $arrayElemAt: ['$salesPerson', 0] } }, in: fullName('$$p') } },
+            _assigneeId: { $ifNull: ['$reAssigned', '$preSale.presalePerson'] },
             _assigneeName: { $let: { vars: { p: { $ifNull: [{ $arrayElemAt: ['$_reAssignedPerson', 0] }, { $arrayElemAt: ['$_presalePerson', 0] }] } }, in: fullName('$$p') } },
             _displayStatus: { $cond: [{ $in: ['$preSale.status', PRESALE_DISPLAY_STATUSES] }, '$preSale.status', '$status'] },
         },
@@ -1579,14 +1601,7 @@ export const getPreSaleJobs = async (req: Request, res: Response, next: NextFunc
             statusFilterMatch = presaleTabMatch(filter as keyof typeof PRESALE_TAB_STATUSES);
         }
 
-        // Quoted enquiries are normally excluded from the presale worklist (they've moved past presale),
-        // but the completed tab still needs to show ones that went through presale estimation before being quoted.
-        const hasEstimation = { 'preSale.estimations.optionalItems': { $exists: true, $not: { $size: 0 } } };
-        // A quoted enquiry whose quote asked presales for an update (origin 'quote') stays on the worklist.
-        const quoteOriginMatch = { 'preSale.origin': 'quote' };
-        const quotedExclusionMatch = filter === 'completed'
-            ? { $or: [{ status: { $nin: ['Quoted', 'quoted'] } }, hasEstimation, quoteOriginMatch] }
-            : { $or: [{ status: { $nin: ['Quoted', 'quoted'] } }, quoteOriginMatch] };
+        const quotedExclusionMatch = PRESALE_QUOTED_LISTED;
 
         // Joined fields (customer/department/assigned-by names) need their lookups run before the
         // search $match can see them, so a text search covers more than just enquiryId/title.
