@@ -48,6 +48,11 @@ import { FollowUpViewModel, followUpCellClass, followUpViewer } from 'src/app/sh
 import { ViewToggleComponent } from 'src/app/shared/components/view-toggle/view-toggle.component';
 import { FileService } from 'src/app/core/services/file.service';
 import { estimateHasSendGaps } from '../../estimate-send-check';
+import { CustomerService } from 'src/app/core/services/customer/customer.service';
+import { ProfileService } from 'src/app/core/services/profile/profile.service';
+import { filtersToParams, listFiltersToParams, listParamsToFilters, splitMultiValues } from 'src/app/shared/components/filter-bar/url-filters';
+import { PRESALE_URL_FILTERS } from '../../presale-url-filters';
+import { catchError, filter as rxFilter, of, switchMap, take } from 'rxjs';
 @Component({
   selector: 'app-presales-list',
   templateUrl: './presales-list.component.html',
@@ -123,9 +128,15 @@ export class PresalesListComponent implements OnInit, AfterViewInit, OnDestroy {
     private _workflowService: WorkflowService,
     private _route: ActivatedRoute,
     private _router: Router,
+    private _customerService: CustomerService,
+    private _departmentService: ProfileService,
   ) { }
 
   ngOnInit(): void {
+    // Filters from the URL (reload, shared link, or the Report tab) apply before the first fetch.
+    const urlFilters = listParamsToFilters(this._route.snapshot.queryParams, PRESALE_URL_FILTERS);
+    this.gridFilters = urlFilters.map((f) => ({ key: f.key, op: f.op, value: f.value, or: f.or }));
+    this.loadFilterOptions();
     this.buildColumns();
     this.buildRowActions();
     this.refreshViews();
@@ -187,7 +198,48 @@ export class PresalesListComponent implements OnInit, AfterViewInit, OnDestroy {
   /** Deep-links `?page=` into the grid's own client-side pager, same pattern as quotation-list. */
   ngAfterViewInit(): void {
     if (this.grid && this.initialPage > 1) this.grid.page = this.initialPage;
+    // Deferred so the toolbar chips update after this check pass, without NG0100.
+    Promise.resolve().then(() => { if (this.grid && this.gridFilters.length) this.grid.setQueryState(this.searchQuery ?? '', this.gridFilters as any); });
   }
+
+  /** Pick lists for the Customer / Sent By / Assigned To / Department / Status filters (ids, like the quotation list). */
+  private filterOpts: Record<string, { label: string; value: any }[]> = {
+    status: [
+      { label: 'New', value: 'new' }, { label: 'Assigned', value: 'assigned' }, { label: 'In Review', value: 'in review' },
+      { label: 'Pending Approval', value: 'pending approval' }, { label: 'In Revision', value: 'in revision' },
+      { label: 'Rejected', value: 'rejected' }, { label: 'Returned', value: 'returned' }, { label: 'Approved', value: 'approved' },
+      { label: 'Completed', value: 'completed' }, { label: 'Cancelled', value: 'cancelled' },
+    ],
+  };
+
+  private setFilterOptions(key: string, options: { label: string; value: any }[]): void {
+    this.filterOpts[key] = options;
+    this.columns = this.columns.map((c) => (c.key === key ? { ...c, filterOptions: options } : c));
+  }
+
+  private loadFilterOptions(): void {
+    const person = (p: any) => ({ label: `${p.firstName ?? ''} ${p.lastName ?? ''}`.trim(), value: p._id });
+    // Users without employee/customer access get a 403; their pick list just stays empty.
+    this.subscriptions.add(this._employeeService.getAllEmployees().pipe(catchError(() => of([]))).subscribe((people) => this.setFilterOptions('assignedBy', people.map(person))));
+    this.subscriptions.add(this._employeeService.getPresaleEngineers().pipe(catchError(() => of([]))).subscribe((people) => this.setFilterOptions('assignedTo', people.map(person))));
+    this.subscriptions.add(this._departmentService.getDepartments().pipe(catchError(() => of([]))).subscribe((deps: any[]) => this.setFilterOptions('department', deps.map((d) => ({ label: d.departmentName, value: d._id })))));
+    this.subscriptions.add(
+      this._employeeService.employeeData$.pipe(rxFilter((e) => !!e?._id), take(1), switchMap((e) => this._customerService.getAllCustomers(e!._id as string, true)), catchError(() => of([])))
+        .subscribe((customers: any[]) => this.setFilterOptions('customerName', customers.map((c) => ({ label: c.companyName, value: c._id })))),
+    );
+  }
+
+  /** Filters handed to the Report tab: the params the report reads (search and the tab stay behind). */
+  get reportQueryParams(): Record<string, any> {
+    const sig = JSON.stringify(this.gridFilters);
+    if (sig !== this.reportParamsSig) {
+      this.reportParamsSig = sig;
+      this.reportParamsCache = filtersToParams(this.gridFilters as any, PRESALE_URL_FILTERS);
+    }
+    return this.reportParamsCache;
+  }
+  private reportParamsSig = '';
+  private reportParamsCache: Record<string, any> = {};
 
   ngOnDestroy(): void {
     this.subscriptions.unsubscribe();
@@ -213,17 +265,28 @@ export class PresalesListComponent implements OnInit, AfterViewInit, OnDestroy {
 
   /** Tabs above the grid, same pattern as quotation views; the grid keeps the active one in ?tab=. */
   private refreshViews(): void {
-    this.views = this.visibleTabs.map((t) => ({ id: t.id, label: t.label, count: this.countFor(t.countKey), hideCount: this.countFor(t.countKey) === undefined }));
+    // Like quotations: the open built-in tab shows the live (filtered) total, the others their server count.
+    // A saved tab counts itself in the grid, so its base tab keeps the server count.
+    const openId = this.grid?.activeViewId;
+    this.views = this.visibleTabs.map((t) => {
+      const count = t.id === openId && !this.isLoading ? this.total : this.countFor(t.countKey);
+      return { id: t.id, label: t.label, count, hideCount: count === undefined };
+    });
   }
 
   /** Makes the grid's active tab match the tab chosen by deep link or role default. */
   private syncGridView(): void {
     const view = this.views.find((v) => v.id === this.activeTab);
+    // A saved tab built on the active tab is already right; switching would drop its filters.
+    const open = this.grid?.activeView;
+    if (open?.custom && open.baseViewId === this.activeTab) return;
     if (this.grid && view && this.grid.activeViewId !== view.id) this.grid.selectView(view);
   }
 
   onViewChange(view: DataGridView): void {
-    const tab = view.id as PresaleTab;
+    // A saved ("Save as tab") view runs on the tab it was saved from; its own filters come through queryChange.
+    const id = view.custom ? view.baseViewId : view.id;
+    const tab = (this.visibleTabs.some((t) => t.id === id) ? id : this.canAssign ? 'all' : 'assigned') as PresaleTab;
     if (tab === this.activeTab && this.isLoading) return;
     this.activeTab = tab;
     this.page = 1;
@@ -240,14 +303,14 @@ export class PresalesListComponent implements OnInit, AfterViewInit, OnDestroy {
   private buildColumns(): void {
     this.columns = [
       { key: 'enqId', sortable: true, label: 'Enquiry ID', valueGetter: (r) => r.enquiryId, cellClass: (r) => r?.preSale?.seenbyEmployee ? 'text-violet-500' : 'text-orange-500' },
-      { key: 'customerName', sortable: true, label: 'Customer Name', valueGetter: (r) => r.client?.[0]?.companyName },
+      { key: 'customerName', sortable: true, label: 'Customer', filterOptions: this.filterOpts['customerName'], valueGetter: (r) => r.client?.[0]?.companyName },
       { key: 'description', sortable: true, label: 'Description', valueGetter: (r) => r.title },
-      { key: 'assignedBy', sortable: true, label: 'Sent By', valueGetter: (r) => `${r.salesPerson?.[0]?.firstName ?? ''} ${r.salesPerson?.[0]?.lastName ?? ''}`.trim() },
-      { key: 'assignedTo', label: 'Assigned To', locked: true, visible: this.viewAssignedFor && this.activeTab !== 'new', valueGetter: (r) => this.assigneeName(r) },
+      { key: 'assignedBy', sortable: true, label: 'Sent By', filterOptions: this.filterOpts['assignedBy'], valueGetter: (r) => `${r.salesPerson?.[0]?.firstName ?? ''} ${r.salesPerson?.[0]?.lastName ?? ''}`.trim() },
+      { key: 'assignedTo', label: 'Assigned To', filterOptions: this.filterOpts['assignedTo'], locked: true, visible: this.viewAssignedFor && this.activeTab !== 'new', valueGetter: (r) => this.assigneeName(r) },
       { key: 'sentToPresale', label: 'Sent Date', type: 'date', width: '140px', valueGetter: (r) => r.preSale?.createdDate ?? null },
       { key: 'nextFollowUp', sortable: true, label: 'Follow-up', type: 'date', width: '140px', valueGetter: (r) => r.preSale?.followUp?.nextFollowUpDate ?? null, cellClass: (r) => followUpCellClass(r.preSale?.followUp?.nextFollowUpDate, this.isFollowUpClosed(r)) },
-      { key: 'department', sortable: true, label: 'Depart.', valueGetter: (r) => r.department?.[0]?.departmentName },
-      { key: 'status', sortable: true, label: 'Status', type: 'badge', locked: true, visible: this.viewAssignedFor || this.isMixedTab, valueGetter: (r) => this.displayStatus(r), badgeClasses: this.statusBadgeClasses, badgeLabel: (v) => this.statusLabel(v) },
+      { key: 'department', sortable: true, label: 'Department', filterOptions: this.filterOpts['department'], valueGetter: (r) => r.department?.[0]?.departmentName },
+      { key: 'status', sortable: true, label: 'Status', type: 'badge', locked: true, visible: this.viewAssignedFor || this.isMixedTab, filterOptions: this.filterOpts['status'], valueGetter: (r) => this.displayStatus(r), badgeClasses: this.statusBadgeClasses, badgeLabel: (v) => this.statusLabel(v) },
     ];
   }
 
@@ -321,6 +384,11 @@ export class PresalesListComponent implements OnInit, AfterViewInit, OnDestroy {
       'approved': 'Completed',
       'completed': 'Completed',
       'cancelled': 'Cancelled',
+      // Enquiry statuses shown when the job has no presale status of its own (older jobs).
+      'estimated': 'Completed',
+      'quoted': 'Completed',
+      'won': 'Completed',
+      'revision': 'In Revision',
     };
     return labels[status] ?? status;
   }
@@ -370,6 +438,13 @@ export class PresalesListComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   /** In the mixed "All Jobs" tab, an action's eligibility must follow the row's own status, not the tab id. */
+  /** Completed, cancelled or already-rejected jobs, or enquiries already quoted/lost, can't be rejected any more. */
+  private isJobFinished(r: any): boolean {
+    const ps = String(r?.preSale?.status ?? '');
+    const s = String(r?.status ?? '').toLowerCase();
+    return ['approved', 'completed', 'cancelled', 'rejected'].includes(ps) || (!this.isQuoteOrigin(r) && ['quoted', 'lost', 'won'].includes(s));
+  }
+
   private rowStage(r: any): PresaleTab {
     if (!this.isMixedTab) return this.activeTab;
     const s: string = r?.status ?? '';
@@ -380,7 +455,8 @@ export class PresalesListComponent implements OnInit, AfterViewInit, OnDestroy {
     if (ps === 'returned' && s.toLowerCase() === 'revision') return 'new';
     if (ps === 'rejected') return 'rejected';
     if (ps === 'assigned' || ps === 'in review' || ps === 'pending approval' || ps === 'in revision' || ps === 'estimated') return 'assigned';
-    if (ps === 'approved') return 'completed';
+    // Approved from Give Feedback (or sent by presale) sets 'completed' with enquiry status 'estimated'; check it before the 'estimated' rule below.
+    if (ps === 'approved' || ps === 'completed') return 'completed';
     if (s === 'estimated' && ps !== 'cancelled') return 'assigned';
     if (s === 'Sent to Presales') return 'new';
     if (s === 'Work In Progress') return 'completed';
@@ -419,12 +495,12 @@ export class PresalesListComponent implements OnInit, AfterViewInit, OnDestroy {
       },
       {
         id: 'rejectHeld', label: 'Reject Job', icon: 'close', variant: 'danger', quick: true,
-        hidden: (r) => this.rowStage(r) !== 'new' || !this.isSuperAdmin || !this.isHeldAtStep(r),
+        hidden: (r) => this.isJobFinished(r) || this.rowStage(r) !== 'new' || !this.isSuperAdmin || !this.isHeldAtStep(r),
       },
       {
         id: 'rejectNew', label: 'Reject Job', icon: 'close', variant: 'danger', quick: true,
         // A job held at a workflow step already has the super admin "Reject Job" above; don't show a second one.
-        hidden: (r) => this.rowStage(r) !== 'new' || !this.canAssign || !this.canReject || (this.isSuperAdmin && this.isHeldAtStep(r)),
+        hidden: (r) => this.isJobFinished(r) || this.rowStage(r) !== 'new' || !this.canAssign || !this.canReject || (this.isSuperAdmin && this.isHeldAtStep(r)),
       },
       {
         id: 'reassign', label: 'Reassign', icon: 'user', quick: true,
@@ -455,7 +531,7 @@ export class PresalesListComponent implements OnInit, AfterViewInit, OnDestroy {
         // A job opened from a quote keeps the quote's last estimation, so it can be viewed in every stage.
         hidden: (r) => (stageIn(r, 'assigned', 'completed', 'all') && !this.isQuoteOrigin(r)) || !r.preSale?.estimations,
       },
-      { id: 'reject', label: 'Reject Job', icon: 'close', variant: 'danger', quick: true, menu: false, hidden: (r) => this.rowStage(r) !== 'assigned' || this.isPendingApproval(r) || !this.canReject },
+      { id: 'reject', label: 'Reject Job', icon: 'close', variant: 'danger', quick: true, menu: false, hidden: (r) => this.isJobFinished(r) || this.rowStage(r) !== 'assigned' || this.isPendingApproval(r) || !this.canReject },
       {
         id: 'send', label: 'Send to Enquiry', icon: 'send', quick: true,
         hidden: (r) => this.rowStage(r) !== 'assigned' || !r.preSale?.estimations || this.hasPendingFeedbackRequest(r) || !this.canSendRow(r) || this.isQuoteOrigin(r) || this.awaitingManager(r),
@@ -499,7 +575,7 @@ export class PresalesListComponent implements OnInit, AfterViewInit, OnDestroy {
     this._employeeService.employeeData$.subscribe((employee) => {
       access = employee?.category.privileges.assignedJob.viewReport;
     }).unsubscribe();
-    return this._enquiryService.getPresale(page, row, this.serverFilter, access, this.userId, this.searchQuery, this.sort, this.tabs.find((t) => t.id === this.activeTab)?.followUp, this.gridFilters)
+    return this._enquiryService.getPresale(page, row, this.serverFilter, access, this.userId, this.searchQuery, this.sort, this.tabs.find((t) => t.id === this.activeTab)?.followUp, splitMultiValues(this.gridFilters as any) as any)
       .pipe(map((data: any) => ({ rows: data?.enquiry ?? [], total: data?.total ?? 0 })));
   };
 
@@ -514,7 +590,7 @@ export class PresalesListComponent implements OnInit, AfterViewInit, OnDestroy {
     if (this.userId) {
       this.isLoading = true;
       this.subscriptions.add(
-        this._enquiryService.getPresale(this.page, this.row, this.serverFilter, access, this.userId, this.searchQuery, this.sort, this.tabs.find((t) => t.id === this.activeTab)?.followUp, this.gridFilters).subscribe({
+        this._enquiryService.getPresale(this.page, this.row, this.serverFilter, access, this.userId, this.searchQuery, this.sort, this.tabs.find((t) => t.id === this.activeTab)?.followUp, splitMultiValues(this.gridFilters as any) as any).subscribe({
           next: (data) => {
             this.rows = data.enquiry;
             this.total = data.total;
@@ -626,6 +702,8 @@ export class PresalesListComponent implements OnInit, AfterViewInit, OnDestroy {
     this.sort = query.sort;
     this.gridFilters = (query.filters ?? []).map((f) => ({ key: f.key, op: f.op, value: f.value, or: f.or }));
     this.getJobsData();
+    // Keep the filters in the URL so a reload, a shared link or the Report tab sees the same set.
+    this._router.navigate([], { relativeTo: this._route, queryParams: listFiltersToParams(this.gridFilters as any, PRESALE_URL_FILTERS), queryParamsHandling: 'merge', replaceUrl: true });
   }
 
   onRowOpen(row: any): void {

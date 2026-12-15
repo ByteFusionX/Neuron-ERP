@@ -10,7 +10,7 @@
         (viewChange)="onViewChange($event)"
         rowKey="_id"
         [serverSide]="true"
-        [fullFilters]="true"
+        [multiValues]="true"
         [data]="rows"
         [columns]="columns"
         [loading]="isLoading"
@@ -30,7 +30,7 @@
         (rowAction)="onRowAction($event)"
         (queryChange)="onQueryChange($event)">
 
-        <app-view-toggle dgToolbarExtra label="Presale" active="list" listLink="/presales" reportLink="/presales/report"></app-view-toggle>
+        <app-view-toggle dgToolbarExtra label="Presale" active="list" listLink="/presales" reportLink="/presales/report" [reportQueryParams]="reportQueryParams"></app-view-toggle>
 
         <ng-template #detailAsideTemplate let-row>
             <span *ngIf="displayStatus(row); else asideStatusEmpty" class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ring-1 ring-inset"

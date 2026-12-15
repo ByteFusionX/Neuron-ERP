@@ -3,7 +3,8 @@ import { DatePipe, DecimalPipe, NgClass, NgFor, NgIf } from '@angular/common';
 import { ActivatedRoute, Router, } from '@angular/router';
 import { NgIcon } from '@ng-icons/core';
 import { ApexAxisChartSeries, ApexChart, ApexDataLabels, ApexFill, ApexGrid, ApexLegend, ApexPlotOptions, ApexStroke, ApexTooltip, ApexXAxis, ApexYAxis, ChartComponent } from 'ng-apexcharts';
-import { Subscription, filter, take } from 'rxjs';
+import { Subscription, catchError, filter, of, switchMap, take } from 'rxjs';
+import { CustomerService } from 'src/app/core/services/customer/customer.service';
 import { ExcelExportService, ExcelSheet } from 'src/app/core/services/export/excel-export.service';
 import { EnquiryService, PresaleReport, PresaleReportRow } from 'src/app/core/services/enquiry/enquiry.service';
 import { EmployeeService } from 'src/app/core/services/employee/employee.service';
@@ -58,8 +59,10 @@ export class PresaleReportComponent implements OnInit, OnDestroy {
 
   private readonly stageColors: Record<string, string> = { new: '#f59e0b', assigned: '#3b82f6', completed: '#10b981', rejected: '#ef4444', cancelled: '#6b7280' };
 
-  filters: ReportFilterValues = { department: null, presale: null, fromDate: null, toDate: null };
+  filters: ReportFilterValues = { customer: null, salesPerson: null, department: null, presale: null, fromDate: null, toDate: null };
   filterFields: ReportFilterField[] = [
+    { key: 'customer', label: 'Customer', type: 'combobox', options: [], placeholder: 'All customers' },
+    { key: 'salesPerson', label: 'Sent By', type: 'combobox', options: [], placeholder: 'Everyone' },
     { key: 'department', label: 'Department', type: 'select', options: [], placeholder: 'All departments' },
     { key: 'presale', label: 'Presale Engineer', type: 'combobox', options: [], placeholder: 'Everyone' },
     { key: 'fromDate', label: 'From', type: 'date' },
@@ -96,7 +99,13 @@ export class PresaleReportComponent implements OnInit, OnDestroy {
     private _router: Router,
     private _route: ActivatedRoute,
     private excelExport: ExcelExportService,
+    private _customerService: CustomerService,
   ) {}
+
+  /** Filters handed to the List tab: the same params its grid reads, so it opens with them applied. */
+  get listQueryParams(): Record<string, any> {
+    return this.filters;
+  }
 
   ngOnInit(): void {
     this._employeeService.employeeData$.pipe(filter((e) => !!e), take(1)).subscribe((employee) => {
@@ -105,6 +114,11 @@ export class PresaleReportComponent implements OnInit, OnDestroy {
     this.subscriptions.add(this._employeeService.getPresaleEngineers().subscribe((people) => {
       this.setOptions('presale', people.map((p) => ({ label: `${p.firstName} ${p.lastName}`, value: p._id as string })));
     }));
+    this.subscriptions.add(this._employeeService.getAllEmployees().pipe(catchError(() => of([]))).subscribe((people) => {
+      this.setOptions('salesPerson', people.map((p) => ({ label: `${p.firstName} ${p.lastName}`, value: p._id as string })));
+    }));
+    this.subscriptions.add(this._employeeService.employeeData$.pipe(filter((e) => !!e?._id), take(1), switchMap((e) => this._customerService.getAllCustomers(e!._id as string, true)), catchError(() => of([])))
+      .subscribe((customers: any[]) => this.setOptions('customer', customers.map((c) => ({ label: c.companyName, value: c._id as string })))));
     this.subscriptions.add(this._departmentService.getDepartments().subscribe((departments: getDepartment[]) => {
       this.setOptions('department', departments.map((d) => ({ label: d.departmentName, value: d._id as string })));
     }));
@@ -292,12 +306,12 @@ export class PresaleReportComponent implements OnInit, OnDestroy {
 
   /** A KPI card opens the presale list on the matching tab. */
   openList(tab: string): void {
-    this._router.navigate(['/presales'], { queryParams: { tab } });
+    this._router.navigate(['/presales'], { queryParams: { ...this.filters, tab } });
   }
 
   /** Opens the presale list on the matching tab. */
   openJob(_item: { enquiryId: string }): void {
-    this._router.navigate(['/presales'], { queryParams: { tab: this.attentionKey } });
+    this._router.navigate(['/presales'], { queryParams: { ...this.filters, tab: this.attentionKey } });
   }
 
   // --- Export -------------------------------------------------------------------------------
