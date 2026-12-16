@@ -44,10 +44,29 @@ export class GrnItemEntryComponent {
   private poLineFor(line: AbstractControl, index: number): any {
     const poLines: any[] = this.purchaseOrder?.items || [];
     if (!this.locked) return poLines[index];
-    const key = (value: any): string => String(value?._id ?? value ?? '').trim().toLowerCase();
-    return poLines.find((item) =>
-      key(item.detail) === key(line.get('itemDescription')?.value) &&
-      (!line.get('partNo')?.value || key(item.partNo?.partNo ?? item.partNo) === key(line.get('partNo')?.value)));
+    const key = (value: any): string => String(value ?? '').trim().toLowerCase();
+    // Item code identifies the product: match on it first, by position when the same product sits on several PO lines.
+    const lineCode = key(line.get('itemCode')?.value);
+    if (lineCode) {
+      const byCode = poLines.filter((item) => [item.itemCode, item.partNo?.itemCode].map(key).includes(lineCode));
+      if (byCode.length === 1) return byCode[0];
+      if (byCode.length > 1) return byCode.includes(poLines[index]) ? poLines[index] : byCode[0];
+    }
+    // A saved line stores the formatted part no ("-" when none); the PO may hold an unpopulated product id.
+    const linePart = key(line.get('partNo')?.value);
+    const partOf = (item: any): string[] => [item.productPartNo, item.itemCode, item.partNo?.partNo, item.partNo?.itemCode]
+      .map(key).filter(Boolean);
+    const lineDetail = key(line.get('itemDescription')?.value);
+    const byDetail = poLines.filter((item) => key(item.detail) === lineDetail);
+    if (byDetail.length > 1 && linePart && linePart !== '-') {
+      const byPart = byDetail.find((item) => partOf(item).includes(linePart));
+      if (byPart) return byPart;
+    }
+    // Same description on several PO lines and no part to tell them apart: prefer the line in the same position.
+    const samePosition = poLines[index];
+    if (byDetail.length > 1 && samePosition && key(samePosition.detail) === lineDetail) return samePosition;
+    return byDetail[0]
+      ?? (poLines.length === this.items.length ? poLines[index] : undefined);
   }
 
   unitCost(line: AbstractControl, index: number): number {
@@ -72,9 +91,7 @@ export class GrnItemEntryComponent {
     const totals = { prCost: 0, prPrice: 0, prDiscount: 0, jobCost: 0, jobPrice: 0, jobDiscount: 0 };
     const selectedJobCosts = new Map<string, number>();
     for (const [index, line] of this.lines.entries()) {
-      const poLine = !this.locked ? poLines[index] : poLines.find((item) =>
-        key(item.detail) === key(line.get('itemDescription')?.value) &&
-        (!line.get('partNo')?.value || key(item.partNo?.partNo ?? item.partNo) === key(line.get('partNo')?.value)));
+      const poLine = this.poLineFor(line, index);
       if (!poLine) continue;
       const prLine = prLines.find((item) => poLine.prLineKey && key(item._id) === key(poLine.prLineKey))
         || prLines.find((item) => poLine.partNo && key(item.productId ?? item.partNo) === key(poLine.partNo))
