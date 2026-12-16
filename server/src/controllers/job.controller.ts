@@ -1170,6 +1170,21 @@ export const markJobLost = async (req: Request, res: Response, next: NextFunctio
             return res.status(409).json({ success: false, message: 'A completed job cannot be marked lost' });
         }
 
+        // Once goods are ordered from a supplier, delivered, or billed, Lost can't undo that cleanly — block it.
+        const [placedPos, deliveredDns, billedInvoices] = await Promise.all([
+            PurchaseOrder.countDocuments({ jobId: job._id, poStatus: { $in: ['Placed', 'Closed'] } }),
+            DeliveryNote.countDocuments({ jobId: job._id, status: { $in: ['Dispatched', 'Delivered', 'Partially Rejected'] } }),
+            Invoice.countDocuments({ jobId: job._id, $or: [{ status: 'Submitted' }, { paymentStatus: { $in: ['Paid', 'Partially paid', 'Advance received'] } }] }),
+        ]);
+        const blockers = [
+            placedPos && `${placedPos} placed purchase order(s)`,
+            deliveredDns && `${deliveredDns} dispatched/delivered delivery note(s)`,
+            billedInvoices && `${billedInvoices} submitted or paid invoice(s)`,
+        ].filter(Boolean);
+        if (blockers.length) {
+            return res.status(409).json({ success: false, message: `Job can't be marked lost — it has ${blockers.join(', ')}. Cancel or settle these first.` });
+        }
+
         const actor = await getEmployeeData(req.user);
         const now = new Date();
         const previous = String(job.allocateStatus);
