@@ -97,6 +97,7 @@ const sendApprovalReminders = async () => {
     try {
         const now = new Date();
         const requests = await PurchaseRequest.find({
+            isDeleted: { $ne: true },
             approvalStatus: { $elemMatch: { status: 'pending', reminderDueAt: { $lte: now }, reminderSentAt: null, escalatedAt: null, timeoutHandledAt: null } }
         }).select('purchaseNo approvalStatus createdBy');
 
@@ -141,6 +142,7 @@ const processApprovalTimeouts = async () => {
     try {
         const now = new Date();
         const requests = await PurchaseRequest.find({
+            isDeleted: { $ne: true },
             status: PurchaseRequestStatus.Pending,
             approvalStatus: { $elemMatch: { status: 'pending', timeoutAction: { $in: ['notify', 'reject'] }, escalationDueAt: { $lte: now }, timeoutHandledAt: null } }
         });

@@ -3,6 +3,12 @@ import crypto from 'crypto';
 import Quotation, { quoteStatus } from '../models/quotation.model';
 import { canTransitionQuoteStatus, isKnownQuoteStatus, quoteStatusRequiresReason } from '../common/quote-status-transitions';
 import Job, { allocateStatus, jobStatus } from '../models/job.model';
+import PurchaseRequest from '../models/purchaseRequest.model';
+import PurchaseOrder from '../models/purchaseOrder.model';
+import DeliveryNote from '../models/deliveryNote.model';
+import { Invoice } from '../models/invoice.model';
+import Rfq, { RfqStage, RfqStatus } from '../models/rfq.model';
+import technicalModel from '../models/technical.model';
 import Department from '../models/department.model';
 import Employee from '../models/employee.model'
 import Category from '../models/category.model'
@@ -3203,8 +3209,11 @@ export const approveDeal = async (req: Request, res: Response, next: NextFunctio
                 const selectedLines = selectedDealLines(quote.dealData.updatedItems)
                     .filter((line: any) => hasReferenceValue(line?.productId) && isPositiveNumber(line?.quantity));
                 // A job's reservation has no expiry: it holds the stock until a delivery takes it, or the job is lost or revoked.
-                // A reused job still holds its original reservations.
-                for (const line of reusedJob ? [] : selectedLines) {
+                // A reused job reserves again from the updated deal; anything older a revoke left active is released first.
+                if (reusedJob) {
+                    await releaseStock({ job: saveJob._id }, 'Deal re-approved — reserved again from the updated deal', approverData?._id);
+                }
+                for (const line of selectedLines) {
                     const productId = typeof line.productId === 'object' ? line.productId._id : line.productId;
                     try {
                         await reserveStock({
@@ -3348,11 +3357,14 @@ export const rejectDeal = async (req: Request, res: Response, next: NextFunction
     }
 }
 
-/** Puts a job that a deal revoke held back to the status it was in just before the revoke. */
+/**
+ * Releases a job that a deal revoke held. Its allocation is kept, but its PRs were cleared, so it goes back to
+ * Pending and shows again in the PR New jobs tab for a fresh PR against the updated deal.
+ */
 async function restoreRevokedJob(req: Request, job: any, why: string): Promise<boolean> {
     if (!job?.preRevokeStatus) return false;
-    const status = job.preRevokeStatus;
-    const alloc = job.preRevokeAllocateStatus || allocateStatus.Pending;
+    const status = jobStatus.WorkInProgress;
+    const alloc = allocateStatus.Pending;
     await Job.updateOne({ _id: job._id }, {
         $set: { status, allocateStatus: alloc, updatedDate: new Date() },
         $unset: { holdReason: '', holdType: '', preRevokeStatus: '', preRevokeAllocateStatus: '' },
@@ -3382,9 +3394,25 @@ export const revokeDeal = async (req: Request, res: Response, next: NextFunction
         }
 
         const job = await Job.findOne({ quoteId: quoteId, isDeleted: { $ne: true } });
-        // Only a job that hasn't started work can be revoked: Pending (not allocated) or Open to Work (allocated, not started)
-        if (job && job.allocateStatus !== allocateStatus.Pending && job.allocateStatus !== allocateStatus.OpenToWork) {
-            return res.status(409).json({ message: `Job already started — deal cannot be revoked (job is ${job.allocateStatus})` });
+        if (job && (job.allocateStatus === allocateStatus.Completed || job.allocateStatus === allocateStatus.Lost)) {
+            return res.status(409).json({ message: `Deal cannot be revoked — its job is ${job.allocateStatus}` });
+        }
+        // A job may be revoked while work is in progress, but not once a PO has been raised for it,
+        // or goods have gone out or been billed: those can't be undone by clearing the PRs.
+        if (job) {
+            const [livePos, deliveredDns, billedInvoices] = await Promise.all([
+                PurchaseOrder.countDocuments({ jobId: job._id, poStatus: { $nin: ['Rejected', 'Cancelled'] } }),
+                DeliveryNote.countDocuments({ jobId: job._id, status: { $in: ['Dispatched', 'Delivered', 'Partially Rejected'] } }),
+                Invoice.countDocuments({ jobId: job._id, $or: [{ status: 'Submitted' }, { paymentStatus: { $in: ['Paid', 'Partially paid', 'Advance received'] } }] }),
+            ]);
+            const blockers = [
+                livePos && `${livePos} purchase order(s)`,
+                deliveredDns && `${deliveredDns} dispatched/delivered delivery note(s)`,
+                billedInvoices && `${billedInvoices} submitted or paid invoice(s)`,
+            ].filter(Boolean);
+            if (blockers.length) {
+                return res.status(409).json({ message: `Deal cannot be revoked — job ${job.jobId} has ${blockers.join(', ')}. Cancel or reject these first.` });
+            }
         }
 
         // Deals approved before approvedDate existed: recover the first approval from history so it isn't lost.
@@ -3434,9 +3462,41 @@ export const revokeDeal = async (req: Request, res: Response, next: NextFunction
                 ...(job?.jobId ? [{ label: 'Job put on hold', from: job.jobId }] : []),
             ],
         });
-        // The job is kept and put on hold, whatever status it was in. Its stock reservations stay, since the job
-        // comes back if the re-submitted deal is rejected. The status it left is remembered for that.
+        // The job is kept (with its allocation) and put on hold. Its PRs, open RFQs, stock reservations and
+        // material requests are cleared: the re-approved deal may change, so procurement starts over from it.
         if (job) {
+            const clearReason = `Deal ${deal.dealData?.dealId || deal.quoteId} revoked`;
+            const prIds = (await PurchaseRequest.find({ jobId: job._id, isDeleted: false }).select('_id').lean()).map((p: any) => p._id);
+            // Supplier quotes stay on the deleted PR; their prices already live on as last-price hints.
+            const [rfqs, prs, released, mrs] = await Promise.all([
+                prIds.length
+                    ? Rfq.updateMany(
+                        { purchaseRequestId: { $in: prIds }, status: { $in: [RfqStatus.Draft, RfqStatus.Open, RfqStatus.Quoted] }, isDeleted: { $ne: true } },
+                        { $set: { status: RfqStatus.Cancelled, stage: RfqStage.Cancelled, cancelReason: clearReason } })
+                    : Promise.resolve({ modifiedCount: 0 }),
+                prIds.length
+                    ? PurchaseRequest.updateMany({ _id: { $in: prIds } }, { $set: { isDeleted: true, updatedAt: new Date() } })
+                    : Promise.resolve({ modifiedCount: 0 }),
+                releaseStock({ job: job._id }, clearReason, revokerData?._id),
+                technicalModel.updateMany(
+                    { jobId: job._id, 'materialRequest.status': { $in: ['pending', 'approved'] } },
+                    {
+                        $set: { 'materialRequest.$[mr].status': 'rejected' },
+                        $push: { 'materialRequest.$[mr].statusHistory': { status: 'rejected', comment: clearReason, changedBy: revokerData?._id, changedDate: new Date() } },
+                    },
+                    { arrayFilters: [{ 'mr.status': { $in: ['pending', 'approved'] } }] }),
+            ]);
+            await logAudit(req, {
+                entityType: 'job', entityId: job._id, entityLabel: job.jobId, action: 'updated',
+                summary: `Procurement cleared — ${clearReason}`,
+                changes: [
+                    { label: 'PRs deleted', count: prs.modifiedCount },
+                    { label: 'RFQs cancelled', count: rfqs.modifiedCount },
+                    { label: 'Stock reservations released', count: released },
+                    { label: 'Projects with MRs rejected', count: mrs.modifiedCount },
+                ] as any,
+            });
+
             const holdReason = `Deal revoked — ${revokeReason}`;
             await Job.updateOne({ _id: job._id }, {
                 $set: {

@@ -753,23 +753,22 @@ export class DealSheetListComponent implements OnInit, AfterViewInit, OnDestroy 
     });
   }
 
-  /** Only a job that hasn't started work (Pending or Open to Work) can have its deal revoked. */
+  /** A closed (Completed or Lost) job can't have its deal revoked. The server also blocks jobs that already have a PO. */
   private canRevokeDeal(row: Quotatation): boolean {
     const allocateStatus = row.job?.allocateStatus;
-    if (!allocateStatus) return true;
-    return allocateStatus === 'Pending' || allocateStatus === 'OpenToWork';
+    return allocateStatus !== 'Completed' && allocateStatus !== 'Lost';
   }
 
   async revokeDeal(row: Quotatation): Promise<void> {
     if (!this.canRevokeDeal(row)) {
-      this.toaster.error('Job already started — this deal cannot be revoked');
+      this.toaster.error(`Job is ${row.job?.allocateStatus} — this deal cannot be revoked`);
       return;
     }
     const { confirmed, reason } = await this.confirm.open({
       tone: 'warning',
       title: 'Revoke this deal?',
       message:
-        'The deal goes back to pending and its job is put on hold with this reason. The job stays on hold, with its actions locked, until the deal is re-submitted and approved.',
+        'The deal goes back to pending and its job is put on hold with this reason. The job\'s purchase requests are deleted, and its stock reservations and material requests released. When the deal is approved again the job returns as Pending, keeping its allocation, and needs a new PR. Not allowed once a PO exists for the job.',
       reason: true,
       reasonLabel: 'Reason for revoking',
       reasonMaxLength: 500,
