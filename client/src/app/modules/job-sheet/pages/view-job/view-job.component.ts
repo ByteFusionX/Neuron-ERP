@@ -128,9 +128,9 @@ export class ViewJobComponent implements OnInit {
 
   panelOpen = true;
   panelTab: PanelTab = 'costs';
-  get panelTabs(): { id: PanelTab; label: string }[] {
-    return this.allPanelTabs.filter((t) => this.canSeeTab(t.id));
-  }
+  // Cached list: a getter made a new array each check, rebuilding the tab buttons and looping with app-scroll-tabs.
+  panelTabs: { id: PanelTab; label: string }[] = [];
+  trackTab = (_: number, t: { id: PanelTab }) => t.id;
   private readonly allPanelTabs: { id: PanelTab; label: string }[] = [
     { id: 'costs', label: 'Pricing' },
     { id: 'documents', label: 'Documents' },
@@ -411,6 +411,7 @@ export class ViewJobComponent implements OnInit {
       const js: any = data?.category?.privileges?.jobSheet;
       this.canViewPurchaseTabs = this.isSuperAdmin || (js?.viewPurchaseTabs ?? js?.viewOtherModules) !== false;
       this.canViewSalesTabs = this.isSuperAdmin || (js?.viewSalesTabs ?? js?.viewOtherModules) !== false;
+      this.panelTabs = this.allPanelTabs.filter((t) => this.canSeeTab(t.id));
       if (!this.canSeeTab(this.panelTab)) this.panelTab = 'costs';
     });
 

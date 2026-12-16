@@ -89,7 +89,7 @@ export class ScrollTabsComponent implements OnDestroy {
     if (left !== this.canScrollLeft || right !== this.canScrollRight) {
       this.canScrollLeft = left;
       this.canScrollRight = right;
-      this.cdr.detectChanges();
+      this.cdr.markForCheck();
     }
   }
 
